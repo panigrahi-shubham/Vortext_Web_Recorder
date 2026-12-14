@@ -190,7 +190,7 @@
       case 'assert': return 'Check ' + (t ? what : 'page') + ': ' + s.assertion.type + (s.assertion.expected !== undefined ? ' "' + s.assertion.expected + '"' : '');
       case 'waitVisible': return 'Wait until ' + what + ' is visible';
       case 'waitHidden': return 'Wait until ' + what + ' is hidden';
-      default: return s.kind.charAt(0).toUpperCase() + s.kind.slice(1) + ' ' + what;
+      default: return (s.modifiers || []).map(function (m) { return (m === 'ControlOrMeta' || m === 'Control' ? 'Ctrl' : m) + '+'; }).join('') + s.kind.charAt(0).toUpperCase() + s.kind.slice(1) + ' ' + what;
     }
   }
 

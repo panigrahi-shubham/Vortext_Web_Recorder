@@ -9,10 +9,12 @@ import { generate } from '../codegen/index';
 import { containerPart } from '../locators/candidates';
 import { describeChain, renderChain, toLocator } from '../locators/render';
 import { chooseLocator, frameSelectors, toTargetRef } from '../locators/verify';
-import { diffSnapshots, urlRegexSource } from '../suggest/suggest';
+import { diffSnapshots, routePattern, urlRegexSource } from '../suggest/suggest';
 import type {
   ActionKind,
+  Assertion,
   AssertType,
+  ClickModifier,
   ClickStyle,
   ElementDescriptor,
   GeneratedFile,
@@ -56,6 +58,7 @@ export interface PageEvent {
   values?: string[];
   files?: string[];
   key?: string;
+  modifiers?: ClickModifier[];
   secret?: boolean;
   applied?: boolean;
   x?: number;
@@ -80,6 +83,7 @@ export interface StepPatch {
 }
 
 const CLICK_KINDS = new Set(['click', 'dblclick', 'rightclick']);
+const ASSERT_KINDS = new Set(['assert', 'waitVisible', 'waitHidden']);
 
 export class RecorderSession extends EventEmitter {
   browser!: Browser;
@@ -98,6 +102,8 @@ export class RecorderSession extends EventEmitter {
   private eventCounter = 0;
   private lastStepDoneAt = 0;
   private knownUrl = new WeakMap<Page, string>();
+  /** Pages with a navigation under way that the page itself started (not the address bar). */
+  private appNavigations = new WeakSet<Page>();
   private log: (m: string) => void;
 
   constructor(readonly opts: SessionOptions) {
@@ -135,6 +141,11 @@ export class RecorderSession extends EventEmitter {
       this.context = await this.browser.newContext({ viewport: this.opts.viewport, storageState, acceptDownloads: true });
     }
     await this.context.exposeBinding('__tphubEmit', (source, evt: PageEvent) => {
+      if (evt.type === 'appNavigation' || evt.type === 'appNavigationEnd') {
+        if (evt.type === 'appNavigation') this.appNavigations.add(source.page);
+        else this.appNavigations.delete(source.page);
+        return;
+      }
       this.eventCounter++;
       void this.enqueue(source.page, source.frame, evt);
     });
@@ -234,7 +245,7 @@ export class RecorderSession extends EventEmitter {
       case 'scrollIntoView':
         return this.processAction(page, frame, evt);
       case 'press':
-        return this.processAction(page, frame, evt);
+        return evt.applied ? this.processApplied(page, frame, evt) : this.processAction(page, frame, evt);
       case 'drag':
         return this.processAction(page, frame, evt);
       case 'fill':
@@ -324,11 +335,14 @@ export class RecorderSession extends EventEmitter {
     const choice: LocatorChoice | null = d ? await this.choose(frame, d) : null;
     const target = choice && d ? toTargetRef(choice, d) : null;
     let kind = evt.type as ActionKind;
-    if (kind === 'click' && d && (d.inputType === 'checkbox' || d.inputType === 'radio' || d.role === 'checkbox' || d.role === 'radio' || d.role === 'switch')) {
+    const modifiers = CLICK_KINDS.has(kind) ? evt.modifiers ?? [] : [];
+    // Shift+click on a checkbox selects a range, so it must stay a click
+    if (kind === 'click' && !modifiers.length && d && (d.inputType === 'checkbox' || d.inputType === 'radio' || d.role === 'checkbox' || d.role === 'radio' || d.role === 'switch')) {
       kind = d.inputType === 'radio' || d.role === 'radio' ? 'check' : d.checked ? 'uncheck' : 'check';
     }
     const step = this.newStep(kind, target, this.pageInfo(page, before));
     step.secret = !!evt.secret;
+    if (modifiers.length) step.modifiers = modifiers;
     if (kind === 'fill') {
       step.value = evt.value ?? '';
       step.secret = !!evt.secret;
@@ -352,13 +366,17 @@ export class RecorderSession extends EventEmitter {
     const tracker = this.trackers.get(page)!;
     await this.withSuppress(frame, async () => {
       try {
+        if (CLICK_KINDS.has(kind)) await frame.evaluate('window.__tphub && (window.__tphub.replayPresses = 0)').catch(() => {});
         await this.replay(page, frame, step, choice, choice2);
       } catch (e) {
         const msg = e instanceof Error ? e.message.split('\n')[0] : String(e);
-        if (step.coords && CLICK_KINDS.has(kind)) {
+        if (CLICK_KINDS.has(kind) && (await this.clickReachedPage(frame))) {
+          // Clicking again could submit a form or a payment twice.
+          step.warnings.push(`the click reached the page but did not finish cleanly (${msg}); it was not repeated`);
+        } else if (step.coords && CLICK_KINDS.has(kind)) {
           step.warnings.push(`replaying through the locator failed (${msg}); clicked the recorded point instead`);
           step.clickStyle = 'coords';
-          await page.mouse.click(step.coords.x, step.coords.y, { button: kind === 'rightclick' ? 'right' : 'left', clickCount: kind === 'dblclick' ? 2 : 1 });
+          await this.clickPoint(page, step);
         } else throw e;
       }
     });
@@ -381,11 +399,34 @@ export class RecorderSession extends EventEmitter {
     this.finish(step, page);
   }
 
+  /** After a failed replay: did the mouse press get to the page? Unknown (page navigated away) counts as yes. */
+  private async clickReachedPage(frame: Frame): Promise<boolean> {
+    const presses = await Promise.race([
+      frame.evaluate('window.__tphub && window.__tphub.replayPresses').catch(() => null),
+      new Promise((r) => setTimeout(() => r(null), 1000)),
+    ]);
+    return presses !== 0;
+  }
+
+  private async clickPoint(page: Page, step: Step): Promise<void> {
+    const { x, y } = step.coords!;
+    const held = step.modifiers ?? [];
+    for (const m of held) await page.keyboard.down(m);
+    try {
+      await page.mouse.click(x, y, { button: step.kind === 'rightclick' ? 'right' : 'left', clickCount: step.kind === 'dblclick' ? 2 : 1 });
+    } finally {
+      for (const m of [...held].reverse()) await page.keyboard.up(m);
+    }
+  }
+
   private async replay(page: Page, frame: Frame, step: Step, choice: LocatorChoice | null, choice2: LocatorChoice | null): Promise<void> {
     const best = choice?.best;
     const useLocator = best && best.usable && best.kind !== 'coords';
     const loc = useLocator ? toLocator(frame, best!.chain, true) : null;
     const timeout = 5000;
+    const modifiers = step.modifiers;
+    // noWaitAfter: a slow page load after the action is not a failed action; waitForSettle waits for it
+    const noWaitAfter = true;
     if (['fill', 'select', 'copyText', 'pasteText'].includes(step.kind) && !loc) throw new Error(`${step.kind} requires a verified element locator.`);
     if ((!loc && ['hover', 'scrollIntoView', 'drag'].includes(step.kind)) ||
         (step.kind === 'drag' && (!choice2?.best.usable || choice2.best.kind === 'coords'))) {
@@ -401,12 +442,12 @@ export class RecorderSession extends EventEmitter {
         } else await loc!.fill(step.value ?? '', { timeout });
         return;
       case 'select':
-        await loc!.selectOption((step.values ?? []).map(value => ({ value })), { timeout });
+        await loc!.selectOption((step.values ?? []).map(value => ({ value })), { timeout, noWaitAfter });
         return;
       case 'copyText': {
         const result = await loc!.evaluate((el: Element) => ({
           value: 'value' in el ? String((el as HTMLInputElement).value) : (el as HTMLElement).innerText ?? el.textContent ?? '',
-          secret: el.getAttribute('type') === 'password' || /token|secret|apikey|api-key|api_key|otp|one-time-code|passcode|pin\b/i.test([el.id, el.getAttribute('name'), el.getAttribute('autocomplete')].join(' ')),
+          secret: !!(window as unknown as { __tphub?: { isSecretField(e: Element): boolean } }).__tphub?.isSecretField(el),
         }));
         this.clipboard = result;
         step.secret = result.secret;
@@ -418,16 +459,16 @@ export class RecorderSession extends EventEmitter {
         await loc!.fill(this.clipboard.value, { timeout });
         return;
       case 'click':
-        if (loc) await loc.click({ timeout });
-        else if (step.coords) await page.mouse.click(step.coords.x, step.coords.y);
+        if (loc) await loc.click({ timeout, modifiers, noWaitAfter });
+        else if (step.coords) await this.clickPoint(page, step);
         return;
       case 'dblclick':
-        if (loc) await loc.dblclick({ timeout });
-        else if (step.coords) await page.mouse.dblclick(step.coords.x, step.coords.y);
+        if (loc) await loc.dblclick({ timeout, modifiers });
+        else if (step.coords) await this.clickPoint(page, step);
         return;
       case 'rightclick':
-        if (loc) await loc.click({ button: 'right', timeout });
-        else if (step.coords) await page.mouse.click(step.coords.x, step.coords.y, { button: 'right' });
+        if (loc) await loc.click({ button: 'right', timeout, modifiers, noWaitAfter });
+        else if (step.coords) await this.clickPoint(page, step);
         return;
       case 'check':
         if (loc) await loc.check({ timeout });
@@ -444,7 +485,7 @@ export class RecorderSession extends EventEmitter {
         if (loc) await loc.scrollIntoViewIfNeeded({ timeout });
         return;
       case 'press':
-        if (loc) await loc.press(step.value ?? 'Enter', { timeout });
+        if (loc) await loc.press(step.value ?? 'Enter', { timeout, noWaitAfter });
         else await page.keyboard.press(step.value ?? 'Enter');
         return;
       case 'drag': {
@@ -479,6 +520,12 @@ export class RecorderSession extends EventEmitter {
       step.value = evt.value ?? '';
       step.secret = !!evt.secret;
       if (evt.secret) step.warnings.push('looks like a secret: it will be masked in the fixtures file and read from an environment variable');
+    }
+    if (kind === 'press') {
+      step.value = evt.key;
+      // Arrowing into a list that opened while typing: the test must wait for that list first.
+      const opened = prev?.kind === 'fill' && prev.page.tab === step.page.tab ? prev.suggestions.find((s) => s.reason === 'appeared' && s.assertion.target) : undefined;
+      if (opened && !prev!.suggestions.some((s) => s.accepted)) opened.accepted = true;
     }
     if (kind === 'select') step.values = evt.values ?? [];
     if (kind === 'upload') step.files = evt.files ?? [];
@@ -579,6 +626,7 @@ export class RecorderSession extends EventEmitter {
   }
 
   private onDownload(d: Download): void {
+    this.appNavigations.delete(d.page()); // the navigation turned into a download
     if (this.current) this.current.download = { suggestedFilename: d.suggestedFilename() };
   }
 
@@ -586,7 +634,9 @@ export class RecorderSession extends EventEmitter {
     if (f !== page.mainFrame()) return;
     const url = f.url();
     const known = this.knownUrl.get(page);
+    const byApp = this.appNavigations.delete(page);
     if (!known || url === known || url === 'about:blank') return;
+    if (byApp && !this.lock.busy && !this.current) return this.onLateRedirect(page, known, url);
     // navigation the user started from the address bar (not caused by a recorded step)
     if (this.lock.busy || this.current || Date.now() - this.lastStepDoneAt < 1500) {
       return;
@@ -598,6 +648,35 @@ export class RecorderSession extends EventEmitter {
       if (snap) this.lastSnap.set(page, snap);
       const step = this.newStep('goto', null, { url, title: snap?.snap.title ?? '', heading: snap ? headingOf(snap.snap) : null, tab: Math.max(0, this.pages.indexOf(page)) });
       step.value = url;
+      this.push(step);
+    });
+  }
+
+  /**
+   * The app moved to another page after the last step had settled (slow payment, timed redirect).
+   * Replaying that as a goto would hide a broken redirect, so check the URL on the last step instead.
+   */
+  private onLateRedirect(page: Page, from: string, url: string): void {
+    this.knownUrl.set(page, url);
+    if (routePattern(from) === routePattern(url)) return; // only the query or an id changed
+    const arrived = Date.now();
+    void this.lock.run(async () => {
+      if (this.mode === 'pause') return;
+      await page.waitForLoadState('domcontentloaded').catch(() => {});
+      const snap = await takeSnapshot(page).catch(() => null);
+      if (snap) this.lastSnap.set(page, snap);
+      const tab = Math.max(0, this.pages.indexOf(page));
+      const last = this.steps.at(-1);
+      const assertion: Assertion = { type: 'urlMatches', target: null, expected: urlRegexSource(url), regex: true };
+      const waited = last ? arrived - last.createdAt : 0;
+      if (waited > 2000) assertion.timeoutMs = Math.max(10000, Math.ceil((waited * 2) / 1000) * 1000); // the default is 5 s
+      if (last && last.page.tab === tab && !ASSERT_KINDS.has(last.kind)) {
+        last.suggestions.push({ id: `${last.id}-redirect`, assertion, label: `URL changed to ${routePattern(url)}`, reason: 'navigated', score: 95, accepted: true, pageUrl: url });
+        this.emitUpdate();
+        return;
+      }
+      const step = this.newStep('assert', null, { url, title: snap?.snap.title ?? '', heading: snap ? headingOf(snap.snap) : null, tab });
+      step.assertion = assertion;
       this.push(step);
     });
   }

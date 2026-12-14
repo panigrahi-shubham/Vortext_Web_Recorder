@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { generate } from '../../src/codegen';
@@ -89,6 +91,30 @@ describe('framework native Playwright execution (verification fixtures, no busin
     assert.ok(fs.existsSync(path.join(root,'reports/html/index.html')));
     assert.equal(fs.existsSync(path.join(root,'.framework-run.lock')),false);
     assert.throws(() => selectionArgs(root,{file:'../bad.spec.ts'}), /existing/);
+  });
+  it('runs tests when the Playwright config prints to the console', async () => {
+    const root = temporaryProject();
+    writeTest(root,'alpha','passing',"test('verification pass',async()=>expect(1).toBe(1));");
+    fs.appendFileSync(path.join(root,'playwright.config.ts'), "\nconsole.log('env loaded {');\nconsole.error('a warning');\n");
+    const listed = await runTests(root,{list:true});
+    assert.equal(listed.code,0); assert.equal(JSON.parse(listed.output).suites.length,1);
+    const result = await runTests(root,{});
+    assert.equal(result.code,0,result.output); assert.ok(result.runId);
+  });
+  it('recovers from the lock of a crashed run but respects a live one', async () => {
+    const root = temporaryProject();
+    const lock = path.join(root,'.framework-run.lock');
+    writeTest(root,'alpha','passing',"test('verification pass',async()=>expect(1).toBe(1));");
+    const gone = spawnSync(process.execPath,['-e','']).pid;
+    fs.writeFileSync(lock,String(gone));
+    assert.equal((await runTests(root,{})).code,0);
+    assert.equal(fs.existsSync(lock),false);
+    fs.writeFileSync(lock,String(process.pid));
+    await assert.rejects(runTests(root,{}), /Another framework run is active \(process \d+\)/);
+    assert.equal(fs.readFileSync(lock,'utf8'),String(process.pid));
+    const beforeBoot = new Date(Date.now() - os.uptime()*1000 - 60000);
+    fs.utimesSync(lock,beforeBoot,beforeBoot); // the id now belongs to an unrelated process
+    assert.equal((await runTests(root,{})).code,0);
   });
   it('blocks overlapping runs and preserves discovery syntax errors', async () => {
     const root=temporaryProject();

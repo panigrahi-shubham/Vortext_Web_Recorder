@@ -225,7 +225,7 @@ The wrapper uses Playwright's actual discovery and exits nonzero for empty selec
 
 > No Playwright test cases found. Record and save your first test.
 
-Title selection matches literal text as a substring of Playwright's full test title; use a file selection and a distinctive title when several names overlap. Tests default to one worker, zero retries and Chromium only. Framework CLI/panel runs share an exclusive run lock. Direct `npx playwright test` commands bypass that lock; avoid overlapping account/state usage. Following a hard crash, verify there is no active runner before deleting .framework-run.lock.
+Title selection matches literal text as a substring of Playwright's full test title; use a file selection and a distinctive title when several names overlap. Tests default to one worker, zero retries and Chromium only. Framework CLI/panel runs share an exclusive run lock. Direct `npx playwright test` commands bypass that lock; avoid overlapping account/state usage. A lock left behind by a crashed run is detected and removed automatically.
 
 Normal runner exit codes are propagated. A child terminated by a signal returns a nonzero code (130 if no numeric exit code is provided).
 
@@ -242,7 +242,7 @@ npm run qa:record -- --url "$env:BASE_URL/dashboard" --module my-profile --stora
 
 Create the .auth directory first if supplying an existing state file. Treat saved authentication state as a credential and keep it out of distribution. Relative goto URLs require BASE_URL during execution. Set TEST_ID_ATTRIBUTE or pass --test-id-attr when recording custom test IDs; each generated spec also preserves its recorded attribute via test.use().
 
-Password/token/OTP input values detected by the recorder are masked in saved recordings and fixtures. Set the generated TEST_* environment variables shown in the spec before execution. Always review recorded URLs, comments, assertions, upload names and debug captures for sensitive information; masking is heuristic.
+Password, token, OTP/PIN, card number, CVV and similar identity values detected by the recorder are masked in saved recordings and fixtures. Set the generated TEST_* environment variables shown in the spec before execution. Always review recorded URLs, comments, assertions, upload names and debug captures for sensitive information; masking is heuristic.
 
 ## Native reports
 

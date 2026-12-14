@@ -17,9 +17,18 @@ export function isSettled(s: SettleState, quietMs = 300): boolean {
   return s.readyState !== 'loading' && s.msSinceMutation >= quietMs && s.inflight === 0 && s.msSinceNetwork >= quietMs;
 }
 
+function isPageNavigation(r: Request): boolean {
+  if (r.resourceType() !== 'document') return false;
+  try {
+    return r.isNavigationRequest() && !r.frame().parentFrame();
+  } catch {
+    return false; // the page is not ready yet
+  }
+}
+
 /** Tracks fetch/XHR requests per page, ignoring long-polling and event streams. */
 export class NetworkTracker {
-  private inflight = new Map<Request, number>();
+  private inflight = new Map<Request, { started: number; navigation: boolean }>();
   lastActivity = Date.now();
 
   constructor(private now: () => number = Date.now) {}
@@ -40,7 +49,7 @@ export class NetworkTracker {
 
   onStart(r: Request): void {
     if (!this.isTracked(r)) return;
-    this.inflight.set(r, this.now());
+    this.inflight.set(r, { started: this.now(), navigation: isPageNavigation(r) });
     this.lastActivity = this.now();
   }
 
@@ -52,7 +61,8 @@ export class NetworkTracker {
   activeCount(): number {
     const now = this.now();
     let n = 0;
-    for (const started of this.inflight.values()) if (now - started < LONG_POLL_AFTER_MS) n++;
+    // a slow page load is never a long-poll: the action is not finished until the new page arrives
+    for (const r of this.inflight.values()) if (r.navigation || now - r.started < LONG_POLL_AFTER_MS) n++;
     return n;
   }
 

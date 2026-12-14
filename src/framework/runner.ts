@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { EMPTY_SUITE, moduleDirectory } from './modules';
@@ -28,13 +29,13 @@ export function selectionArgs(root: string, selection: RunSelection): string[] {
   return args;
 }
 
-function child(root: string, args: string[], output?: (text: string) => void, reportDir?: string): Promise<RunResult> {
+function child(root: string, args: string[], output?: (text: string) => void, env: NodeJS.ProcessEnv = {}): Promise<RunResult> {
   const configuration = ['ts', 'js', 'mjs', 'cjs'].map(ext => path.join(root, `playwright.config.${ext}`)).find(file => fs.existsSync(file));
   if (!configuration) throw new Error('No Playwright configuration found. Run vortex-qa init in your project first.');
   return new Promise(resolve => {
     let combined = '';
     const proc = spawn(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c', configuration, ...args], {
-      cwd: root, env: { ...process.env, FORCE_COLOR: '0', VORTEX_REPORT_DIR: reportDir ?? '' }, shell: false,
+      cwd: root, env: { ...process.env, FORCE_COLOR: '0', VORTEX_REPORT_DIR: '', ...env }, shell: false,
     });
     const append = (chunk: Buffer) => { const s = chunk.toString(); combined += s; output?.(s); };
     proc.stdout.on('data', append); proc.stderr.on('data', append);
@@ -46,26 +47,74 @@ function child(root: string, args: string[], output?: (text: string) => void, re
   });
 }
 
+/**
+ * List the selected tests. The JSON report goes to its own file, because the project's config may
+ * print to the console (dotenv, warnings, console.log) and that output must not end up in the JSON.
+ */
+async function discover(root: string, args: string[]): Promise<RunResult & { report: any }> {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vortex-list-'));
+  const file = path.join(directory, 'tests.json');
+  try {
+    const result = await child(root, [...args, '--list', '--reporter=json'], undefined, { PLAYWRIGHT_JSON_OUTPUT_FILE: file });
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    let report: any = null;
+    try { report = JSON.parse(text); } catch { /* Playwright failed before reporting: show its console output */ }
+    return { code: result.code, output: report ? text : result.output, report };
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+}
+
+function isRunning(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+
+/** A lock is stale when its process is gone, or when the computer restarted since (process ids are reused). */
+function isStaleLock(content: string, modifiedAt: number): boolean {
+  if (modifiedAt < Date.now() - os.uptime() * 1000 - 5000) return true;
+  const pid = Number.parseInt(content, 10);
+  // no id: the owner may be writing it right now, or it crashed before it could
+  return pid > 0 ? !isRunning(pid) : Date.now() - modifiedAt > 10000;
+}
+
+function acquireLock(lockFile: string): number {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const fd = fs.openSync(lockFile, 'wx');
+      fs.writeFileSync(fd, String(process.pid));
+      return fd;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+    let owner = '';
+    try {
+      owner = fs.readFileSync(lockFile, 'utf8');
+      if (attempt < 3 && isStaleLock(owner, fs.statSync(lockFile).mtimeMs)) {
+        // Move it aside first, so that two runs starting together cannot both remove "the" stale lock.
+        const aside = `${lockFile}.${process.pid}`;
+        fs.renameSync(lockFile, aside);
+        if (fs.readFileSync(aside, 'utf8') === owner) { fs.unlinkSync(aside); continue; }
+        fs.renameSync(aside, lockFile); // another run had just taken it
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT' && attempt < 3) continue; // released meanwhile
+    }
+    throw new Error(`Another framework run is active${owner ? ` (process ${owner.trim()})` : ''}. Wait for it to finish or stop it.`);
+  }
+}
+
 /** Serialize framework runs across terminals and panel requests. */
 export async function runTests(root: string, selection: RunSelection, output?: (text: string) => void): Promise<RunResult> {
   const args = selectionArgs(root, selection);
   const lockFile = path.join(root, '.framework-run.lock');
-  let fd: number;
-  try { fd = fs.openSync(lockFile, 'wx'); }
-  catch { throw new Error('Another framework run is active. If it crashed, verify no runner is active before removing .framework-run.lock.'); }
-  fs.writeFileSync(fd, String(process.pid));
+  const fd = acquireLock(lockFile);
   try {
-    const discovered = await child(root, [...args, '--list', '--reporter=json']);
+    const { report, ...discovered } = await discover(root, args);
+    if (!report) return { code: discovered.code || 1, output: discovered.output || 'Could not read Playwright discovery results.' };
     let count = 0;
-    try {
-      const report = JSON.parse(discovered.output);
-      const walk = (suites: any[]) => suites.forEach(s => { count += (s.specs ?? []).reduce((n: number, spec: any) => n + (spec.tests?.length ?? 0), 0); walk(s.suites ?? []); });
-      walk(report.suites ?? []);
-    } catch {
-      return { code: discovered.code || 1, output: discovered.output || 'Could not read Playwright discovery results.' };
-    }
+    const walk = (suites: any[]) => suites.forEach(s => { count += (s.specs ?? []).reduce((n: number, spec: any) => n + (spec.tests?.length ?? 0), 0); walk(s.suites ?? []); });
+    walk(report.suites ?? []);
     if (!count) {
-      const errors = JSON.parse(discovered.output).errors ?? [];
+      const errors = report.errors ?? [];
       const otherErrors = errors.filter((e: { message?: string }) => !e.message?.includes('No tests found'));
       return { code: discovered.code || 2, output: otherErrors.length ? discovered.output : EMPTY_SUITE };
     }
@@ -74,7 +123,7 @@ export async function runTests(root: string, selection: RunSelection, output?: (
     const record = beginRun(root, selection);
     let result: RunResult;
     try {
-      result = await child(root, [...args, ...(selection.headed ? ['--headed'] : [])], output, runDirectory(root, record.id));
+      result = await child(root, [...args, ...(selection.headed ? ['--headed'] : [])], output, { VORTEX_REPORT_DIR: runDirectory(root, record.id) });
     } catch (error) {
       finishRun(root, record, 1, error instanceof Error ? error.message : String(error));
       throw error;

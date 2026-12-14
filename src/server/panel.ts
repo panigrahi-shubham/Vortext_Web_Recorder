@@ -80,6 +80,10 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     : generate(session.steps, gen).files;
   const files = (): GeneratedFile[] => generatedFiles().map(f => ({ ...f, content: codeEdits.get(f.path) ?? f.content }));
 
+  // Secret values stay in this process: the panel only needs to know that a value exists.
+  const publicSteps = () => session.steps.map((s) => (s.secret ? { ...s, value: undefined } : s));
+  const withoutSecrets = (text: string | null) => knownSecrets().reduce((t, secret) => t?.split(secret).join('***') ?? null, text);
+
   const state = (): PanelState => {
     const page = session.currentPage();
     const url = page && !page.isClosed() ? page.url() : '';
@@ -99,8 +103,8 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       url,
       pageObject: url ? pageClassName(url) : '',
       settle: session.lastSettle,
-      lastError: session.lastError,
-      steps: session.steps,
+      lastError: withoutSecrets(session.lastError),
+      steps: publicSteps(),
       options: gen,
       files: genFiles,
       genError,

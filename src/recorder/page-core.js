@@ -582,10 +582,26 @@
   function fieldValue(el) {
     return el.isContentEditable ? el.innerText : el.value;
   }
+  // Names are split into words first ("cardNumber", "card-number" -> "card number").
+  var SECRET_WORDS = new RegExp('token|secret|api ?key|passcode|password|passwd|passphrase|cardnumber|ccnumber|securitycode' +
+    '|\\b(?:' + [
+      'pass (?:word|code|phrase)', 'pwd', 'pswd', 'pw', '(?:access|private) key',
+      '\\w*otp', 'totp', '2fa', 'mfa', '(?:one time|verification|security) (?:code|pin)',
+      'cvv2?', 'cvc2?', 'csc', 'card (?:number|num|no)', 'cc (?:number|num)', 'ssn', 'social security', 'iban', 'aadhaar',
+      '[mtu]?pin(?! ?code)', // a "PIN code" is a postal code, not a secret
+    ].join('|') + ')\\b');
+  var everPassword = new WeakSet(); // "show password" turns type=password into type=text
+  function words(s) {
+    return String(s || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/[^A-Za-z0-9]+/g, ' ').toLowerCase();
+  }
   function isSecretField(el) {
-    var t = (el.getAttribute('type') || '').toLowerCase();
-    var n = ((el.getAttribute('name') || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('autocomplete') || '')).toLowerCase();
-    return t === 'password' || /token|secret|apikey|api-key|api_key|otp|one-time-code|passcode|pin\b/.test(n);
+    if (!el || !el.getAttribute) return false;
+    if ((el.getAttribute('type') || '').toLowerCase() === 'password') { everPassword.add(el); return true; }
+    if (everPassword.has(el)) return true;
+    var labels = el.labels ? Array.prototype.map.call(el.labels, function (l) { return l.textContent; }) : [];
+    return [el.getAttribute('name'), el.id, el.getAttribute('autocomplete'), el.getAttribute('placeholder'), el.getAttribute('aria-label')]
+      .concat(labels)
+      .some(function (n) { return n && n.length <= 60 && SECRET_WORDS.test(words(n)); });
   }
   T.isSecretField = isSecretField;
   function flushField(el) {
@@ -610,6 +626,22 @@
     return m;
   }
 
+  // Lets the recorder know whether a replayed click reached the page (see session.ts replay).
+  window.addEventListener('mousedown', function (e) {
+    if (e.isTrusted && T.suppress > 0 && typeof T.replayPresses === 'number') T.replayPresses++;
+  }, true);
+
+  // Navigations the page starts itself (link, form, location, history API). An address-bar
+  // navigation to another document does not fire this event, and Back/Forward is a "traverse".
+  if (window.navigation && window === window.top && T.capture) {
+    window.navigation.addEventListener('navigate', function (e) {
+      if (e.navigationType === 'traverse' || e.navigationType === 'reload' || e.downloadRequest != null) return;
+      if (e.hashChange && e.userInitiated && T.suppress === 0) return; // "#..." typed in the address bar
+      emit({ type: 'appNavigation' });
+    });
+    window.navigation.addEventListener('navigateerror', function () { emit({ type: 'appNavigationEnd' }); });
+  }
+
   var pendingClick = null;
   function sendPendingClick() {
     if (!pendingClick) return;
@@ -619,6 +651,14 @@
     emit(p.evt);
   }
   T.sendPendingClick = sendPendingClick;
+
+  /** Modifiers for a click. Control/Command become Playwright's portable "ControlOrMeta". */
+  function clickModifiers(type, e) {
+    var mac = /mac/i.test(navigator.platform || '');
+    return modifiers(e).filter(function (m) {
+      return !(mac && m === 'Control' && type === 'rightclick'); // Ctrl+click IS the right click on a Mac
+    }).map(function (m) { return m === (mac ? 'Meta' : 'Control') ? 'ControlOrMeta' : m; });
+  }
 
   function clickEvent(type, e, el) {
     var target = T.retarget(el);
@@ -632,7 +672,7 @@
       y: Math.round(e.clientY),
       vw: window.innerWidth,
       vh: window.innerHeight,
-      modifiers: modifiers(e),
+      modifiers: clickModifiers(type, e),
       t: Date.now(),
     };
   }
@@ -696,6 +736,7 @@
 
   window.addEventListener('focusin', function (e) {
     var el = T.deepTarget(e);
+    if (isTextField(el)) isSecretField(el); // remember password fields before the page can switch their type
     if (isTextField(el) && !lastValue.has(el)) lastValue.set(el, fieldValue(el));
   }, true);
   window.addEventListener('input', function (e) {
@@ -731,12 +772,52 @@
     }
   }, true);
 
-  var EDIT_COMBOS = /^(Control|Meta)\+(a|c|v|x|z|y|ArrowLeft|ArrowRight|Backspace|Delete)$/i;
+  var IS_MAC = /mac/i.test(navigator.platform || '');
+  var EDIT_COMBOS = /^(Control|Meta)\+(Shift\+)?(a|c|v|x|z|y|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|Backspace|Delete)$/i;
+  var MAC_EDIT_COMBOS = /^Alt\+(Shift\+)?(ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Backspace|Delete)$/;
+
+  /** AltGr (Windows/Linux) and Option (Mac) type characters such as @, { and the euro sign. */
+  function typesCharacter(e, el) {
+    if (!isTextField(el) || e.metaKey) return false;
+    if (e.key === 'Dead') return true;
+    if (e.key.length !== 1) return false;
+    if (e.getModifierState('AltGraph')) return true;
+    if (e.ctrlKey && e.altKey) return !/^[a-z0-9]$/i.test(e.key);
+    return IS_MAC && e.altKey && !e.ctrlKey;
+  }
+
+  // Keyboard navigation inside widgets. Plain caret movement and page scrolling are not recorded.
+  var NAV_KEYS = /^(ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Home|End|PageUp|PageDown)$/;
+  var WIDGETS = '[role=listbox],[role=option],[role=menu],[role=menubar],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],' +
+    '[role=tablist],[role=tab],[role=tree],[role=treeitem],[role=grid],[role=gridcell],[role=slider],[role=spinbutton],[role=combobox],' +
+    '[role=radiogroup],[role=radio],[aria-haspopup]';
+  function isWidgetKey(e, el) {
+    if (!NAV_KEYS.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || !el || !el.closest) return false;
+    var tag = el.tagName.toLowerCase();
+    if (isTextField(el)) {
+      if (e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return false;
+      var suggests = el.getAttribute('role') === 'combobox' || (el.getAttribute('aria-autocomplete') || 'none') !== 'none';
+      if (tag !== 'input') return suggests; // elsewhere the arrows move between lines
+      // number and date inputs, and native <datalist>, change the value themselves: recorded as a fill
+      return ['text', 'search', 'email', 'tel', 'url'].indexOf(el.type) !== -1 && !el.list;
+    }
+    if (tag === 'select' || tag === 'input') return false; // native: reported by "change"
+    return !!el.closest(WIDGETS);
+  }
   window.addEventListener('keydown', function (e) {
     if (!T.capture || !e.isTrusted || T.suppress > 0 || T.mode !== 'record') return;
     var el = T.deepTarget(e);
     if (el && isOwnUi(el)) return;
-    if (['Control', 'Shift', 'Alt', 'Meta'].indexOf(e.key) !== -1) return;
+    if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].indexOf(e.key) !== -1) return;
+    if (e.isComposing || e.keyCode === 229) return; // the key belongs to an input method (IME)
+    if (typesCharacter(e, el)) return;
+    if (isWidgetKey(e, el)) {
+      // Not intercepted: the page reacts at once, so quick repeated presses are all recorded.
+      T.flushFills();
+      sendPendingClick();
+      emit({ type: 'press', key: modifiers(e).concat([e.key]).join('+'), target: T.describe(el, false), applied: true, t: Date.now() });
+      return;
+    }
     var mods = modifiers(e);
     var hasCombo = e.ctrlKey || e.metaKey || e.altKey;
     var special = e.key === 'Enter' || e.key === 'Escape' || e.key === 'Tab';
@@ -744,7 +825,7 @@
     var tag = el && el.tagName ? el.tagName.toLowerCase() : '';
     if (e.key === 'Enter' && !hasCombo && (tag === 'textarea' || (el && el.isContentEditable))) return;
     var combo = mods.concat([e.key.length === 1 ? e.key : e.key]).join('+');
-    if (isTextField(el) && EDIT_COMBOS.test(combo)) return;
+    if (isTextField(el) && (EDIT_COMBOS.test(combo) || (IS_MAC && MAC_EDIT_COMBOS.test(combo)))) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     T.flushFills();
