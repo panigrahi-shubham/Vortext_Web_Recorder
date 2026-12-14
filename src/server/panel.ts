@@ -5,13 +5,13 @@ import http from 'node:http';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { generate } from '../codegen/index';
-import { pageClassName } from '../codegen/naming';
+import { pageClassName, slug } from '../codegen/naming';
 import { formatSaveReport, saveFiles, type SaveEntry } from '../codegen/save';
 import { recordingFile } from '../commands/recording';
-import type { Mode, RecorderSession, StepPatch } from '../recorder/session';
+import type { Mode, RecorderSession, ReplayState, StepPatch } from '../recorder/session';
 import type { GeneratedFile, GenerateOptions } from '../types';
 import { discoverModules, moduleDirectory } from '../framework/modules';
-import { frameworkPreview, recordingDestination, saveRecording } from '../framework/saving';
+import { EditedFilesError, frameworkPreview, listRecordings, openRecording, recordingDestination, saveRecording, updateRecording, type SavedRecording } from '../framework/saving';
 import { runTests } from '../framework/runner';
 import { AiAssistant, AiError, buildPreview, type AiTask, type Provider, type AiStatus } from '../ai/assistant';
 
@@ -32,7 +32,9 @@ export interface Panel {
   gen: GenerateOptions;
   userNamed: boolean;
   port: number;
-  save(): SaveEntry[];
+  save(options?: { replaceEdited?: boolean }): SaveEntry[];
+  /** Load a saved test of the selected module for editing. */
+  open(name: string): Promise<void>;
   files(): GeneratedFile[];
   state(): PanelState;
   close(): Promise<void>;
@@ -41,7 +43,7 @@ export interface Panel {
 export interface PanelState {
   ai: AiStatus;
   editedFiles: string[];
-  framework?: { modules: string[]; module: string; savedFile: string | null; run: { running: boolean; code: number | null; output: string } };
+  framework?: { modules: string[]; module: string; savedFile: string | null; recordings: SavedRecording[]; opened: { module: string; name: string; editedFiles: string[] } | null; replay: ReplayState | null; run: { running: boolean; code: number | null; output: string } };
   status: 'recording' | 'paused' | 'busy';
   mode: Mode;
   url: string;
@@ -70,6 +72,12 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
   const knownSecrets = () => session.steps.filter(s => s.secret && s.value).map(s => s.value!);
   let selectedModule = opts.module ?? '';
   let savedFile: string | null = null;
+  let recordings: SavedRecording[] = [];
+  let opened: { module: string; name: string; savedAt: string; editedFiles: string[] } | null = null;
+  const refreshRecordings = () => {
+    try { recordings = opts.frameworkRoot && selectedModule ? listRecordings(opts.frameworkRoot, selectedModule) : []; } catch { recordings = []; }
+  };
+  refreshRecordings();
   let run = { running: false, code: null as number | null, output: '' };
   const api = { gen, userNamed: false } as Panel;
   const log = opts.log ?? (() => {});
@@ -97,7 +105,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     return {
       ai: ai.status(),
       editedFiles: [...codeEdits.keys()],
-      framework: opts.frameworkRoot ? { modules: discoverModules(opts.frameworkRoot), module: selectedModule, savedFile, run } : undefined,
+      framework: opts.frameworkRoot ? { modules: discoverModules(opts.frameworkRoot), module: selectedModule, savedFile, recordings, opened: opened && { module: opened.module, name: opened.name, editedFiles: opened.editedFiles }, replay: session.replayState ? { ...session.replayState, message: withoutSecrets(session.replayState.message) } : null, run } : undefined,
       status: session.mode === 'pause' ? 'paused' : session.busy ? 'busy' : 'recording',
       mode: session.mode,
       url,
@@ -114,19 +122,46 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     };
   };
 
-  const save = (): SaveEntry[] => {
+  const save = (options: { replaceEdited?: boolean } = {}): SaveEntry[] => {
     if (session.busy) throw new Error('Wait for the current recording action to finish before saving.');
     let entries: SaveEntry[];
     if (opts.frameworkRoot) {
       if (!api.userNamed) throw new Error('Enter a test case name before saving.');
-      const saved = saveRecording(opts.frameworkRoot, selectedModule, session.steps, gen, files());
-      savedFile = saved.file;
-      entries = saved.entries;
+      if (opened && opened.module === selectedModule && opened.name === slug(gen.flowName)) {
+        const saved = updateRecording(opts.frameworkRoot, opened, session.steps, gen, { editedFiles: files(), replaceEdited: options.replaceEdited });
+        savedFile = saved.file;
+        entries = saved.entries;
+        log(`Previous version kept in ${saved.backup}`);
+      } else {
+        const saved = saveRecording(opts.frameworkRoot, selectedModule, session.steps, gen, files());
+        savedFile = saved.file;
+        entries = saved.entries;
+      }
+      // from now on, saving again updates this test
+      const now = openRecording(opts.frameworkRoot, selectedModule, slug(gen.flowName));
+      opened = { module: now.module, name: now.name, savedAt: now.recording.savedAt, editedFiles: now.editedFiles };
+      refreshRecordings();
     } else entries = saveFiles([...files(), recordingFile(session.steps, gen)], opts.outDir, { overwrite: opts.overwrite, cwd: opts.cwd });
     lastSave = { at: Date.now(), report: formatSaveReport(entries) };
     log('Saved:\n' + lastSave.report);
     broadcast();
     return entries;
+  };
+
+  const open = async (name: string): Promise<void> => {
+    if (!opts.frameworkRoot || !selectedModule) throw new Error('Choose a module before opening a saved test.');
+    const root = opts.frameworkRoot;
+    const found = openRecording(root, selectedModule, name);
+    const saved = found.recording.options;
+    const state = saved.storageState ? path.resolve(root, saved.storageState) : undefined;
+    await session.load(found.recording.steps, { viewport: saved.viewport, testIdAttr: saved.testIdAttr, storageState: state, assetsDir: path.join(found.directory, 'assets') });
+    // the saved options belong to the test: keep them, so that saving changes only what was edited
+    Object.assign(gen, { baseURL: undefined, coordsAsRatio: undefined, storageState: undefined, testIdAttr: undefined, stepGroupThreshold: undefined }, saved, { keepSecrets: false });
+    api.userNamed = true;
+    codeEdits.clear();
+    savedFile = fs.existsSync(found.file) ? found.file : null;
+    opened = { module: found.module, name, savedAt: found.recording.savedAt, editedFiles: found.editedFiles };
+    broadcast();
   };
 
   // ---- push state to panel (SSE) and to the in-page toolbar, debounced
@@ -205,6 +240,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       if (req.method !== 'POST' && req.method !== 'DELETE') return json(res, 404, { error: 'not found' });
       if (req.method === 'POST' && !(req.headers['content-type'] ?? '').includes('application/json')) return json(res, 415, { error: 'send application/json' });
       const body = req.method === 'POST' ? await readBody(req) : {};
+      if (session.replayState?.status === 'running' && !['/api/replay', '/api/modules'].includes(p) && !p.startsWith('/api/ai/')) throw new Error('The saved steps are being replayed. Stop the replay first.');
       const duplicate = /^\/api\/step\/([\w-]+)\/duplicate$/.exec(p);
       if (duplicate && req.method === 'POST') return json(res, session.duplicateStep(duplicate[1]) ? 200 : 404, state());
       const stepMatch = /^\/api\/step\/([\w-]+)(\/move)?$/.exec(p);
@@ -243,12 +279,22 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
           codeEdits.clear();
           broadcast();
           return json(res, 200, state());
+        case '/api/recordings/open':
+          await open(String(body.name));
+          return json(res, 200, state());
+        case '/api/replay':
+          if (body.action === 'stop') session.cancelReplay();
+          // runs in the background: progress arrives through /events
+          else await Promise.race([session.replayLoaded({ skip: body.action === 'skip' }), new Promise((r) => setTimeout(r, 50))]);
+          return json(res, 202, state());
         case '/api/modules':
+          refreshRecordings();
           return json(res, 200, state());
         case '/api/module':
           if (!opts.frameworkRoot) throw new Error('Framework mode is not enabled.');
           moduleDirectory(opts.frameworkRoot, String(body.module));
           selectedModule = String(body.module);
+          refreshRecordings();
           codeEdits.clear();
           savedFile = null;
           broadcast();
@@ -291,13 +337,14 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
         }
         case '/api/save':
           await session.flushPending();
-          return json(res, 200, { entries: save(), state: state() });
+          return json(res, 200, { entries: save({ replaceEdited: body.replaceEdited === true }), state: state() });
         case '/api/debug':
           return json(res, 200, { files: await session.debugSnapshot(debugDirectory) });
         default:
           return json(res, 404, { error: 'not found' });
       }
     } catch (e) {
+      if (e instanceof EditedFilesError) return json(res, 409, { error: e.message, editedFiles: e.files });
       json(res, e instanceof AiError ? e.status : 500, { error: e instanceof Error ? e.message : String(e), ai: ai.status() });
     }
   });
@@ -318,6 +365,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     url: `http://127.0.0.1:${port}/`,
     port,
     save,
+    open,
     files,
     state,
     close: () =>

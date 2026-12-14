@@ -11,6 +11,7 @@ import { assertRecorderReady } from '../framework/doctor';
 export interface RecordOptions {
   frameworkRoot?: string;
   module?: string;
+  openSaved?: string; // saved test of the module to reopen
   url?: string;
   out: string;
   name?: string;
@@ -137,6 +138,7 @@ export async function runRecord(cmd: 'record' | 'demo', o: RecordOptions): Promi
     }
 
     await session.start();
+    if (o.openSaved) await panel.open(o.openSaved);
 
     if (o.openPanel && !o.headless) {
       // A separate context: the panel is never recorded and gets no init script.
@@ -147,7 +149,7 @@ export async function runRecord(cmd: 'record' | 'demo', o: RecordOptions): Promi
 
     console.log('');
     console.log('  TPHub Web Recorder is running');
-    console.log(`  Recording:  ${o.url}`);
+    console.log(o.openSaved ? `  Editing:    ${o.openSaved} (recording is paused; click Replay in the panel to continue it)` : `  Recording:  ${o.url}`);
     console.log(`  Side panel: ${panel.url}`);
     console.log(`  Output:     ${outDir}`);
     console.log(`  Test id:    ${testIdAttr}${o.allowCss ? '   (CSS allowed)' : ''}`);

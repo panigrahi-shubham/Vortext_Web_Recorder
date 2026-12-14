@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { generate } from '../../src/codegen';
 import { discoverModules, EMPTY_SUITE, moduleDirectory } from '../../src/framework/modules';
-import { saveRecording } from '../../src/framework/saving';
+import { EditedFilesError, listRecordings, openRecording, saveRecording, updateRecording } from '../../src/framework/saving';
 import { runTests, selectionArgs } from '../../src/framework/runner';
 import { validateGenerated } from '../../src/framework/validate';
 import type { Step, GenerateOptions } from '../../src/types';
@@ -54,6 +54,98 @@ describe('framework saving and discovery', () => {
     assert.throws(() => saveRecording(root,'alpha',steps(),options), /already exists/);
     assert.throws(() => saveRecording(root,'alpha',steps().slice(0,1),options), /Record an action/);
     assert.equal((await runTests(root,{file:first.file,list:true})).code, 0);
+  });
+  describe('updating a reopened recording', () => {
+    const saved = (name = 'Verify journey') => {
+      const root = temporaryProject();
+      const first = saveRecording(root, 'alpha', steps(), { ...options, flowName: name });
+      const found = openRecording(root, 'alpha', listRecordings(root, 'alpha')[0].name);
+      return { root, spec: first.file, found, opened: { module: 'alpha', name: found.name, savedAt: found.recording.savedAt } };
+    };
+    const changed = (): Step[] => [...steps(), { ...steps()[1], id: 's3', assertion: { type: 'titleMatches', target: null, expected: 'Example' } }];
+    const later = () => new Promise((r) => setTimeout(r, 5)); // savedAt has millisecond precision
+
+    it('lists and opens only readable recordings of that module', () => {
+      const { root } = saved();
+      fs.mkdirSync(path.join(root, 'tests', 'alpha', 'broken', 'recordings'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'tests', 'alpha', 'broken', 'recordings', 'broken.recording.json'), '{ nope');
+      fs.mkdirSync(path.join(root, 'tests', 'alpha', 'handwritten'));
+      assert.deepEqual(listRecordings(root, 'alpha').map((r) => [r.name, r.title, r.steps]), [['verify-journey', 'Verify journey', 2]]);
+      assert.deepEqual(listRecordings(root, 'empty'), []);
+      for (const name of ['broken', 'handwritten', '../alpha/verify-journey', '..']) assert.throws(() => openRecording(root, 'alpha', name), /No saved recording/);
+    });
+    it('replaces the same test and keeps a backup of the previous version', async () => {
+      const { root, spec, opened } = saved();
+      const before = fs.readFileSync(spec, 'utf8');
+      await later();
+      const result = updateRecording(root, opened, changed(), options);
+      assert.equal(result.file, spec);
+      assert.match(fs.readFileSync(spec, 'utf8'), /toHaveTitle/);
+      assert.equal(fs.readFileSync(path.join(result.backup, 'specs', 'verify-journey.spec.ts'), 'utf8'), before);
+      const again = openRecording(root, 'alpha', 'verify-journey');
+      assert.equal(again.recording.steps.length, 3);
+      assert.deepEqual(again.editedFiles, []);
+      assert.deepEqual(fs.readdirSync(path.join(root, 'tests', 'alpha')), ['verify-journey']);
+      // the same panel was not told about that save
+      assert.throws(() => updateRecording(root, opened, changed(), options), /saved somewhere else/);
+    });
+    it('does not replace hand-edited files unless told to, and writes nothing when it refuses', () => {
+      const { root, spec, opened } = saved();
+      const edited = fs.readFileSync(spec, 'utf8') + '// my own change\n';
+      fs.writeFileSync(spec, edited);
+      const recording = path.join(root, 'tests', 'alpha', 'verify-journey', 'recordings', 'verify-journey.recording.json');
+      const recorded = fs.readFileSync(recording, 'utf8');
+      assert.deepEqual(openRecording(root, 'alpha', 'verify-journey').editedFiles, ['specs/verify-journey.spec.ts']);
+      assert.throws(() => updateRecording(root, opened, changed(), options), (e: unknown) => e instanceof EditedFilesError && e.files.join() === 'specs/verify-journey.spec.ts');
+      assert.equal(fs.readFileSync(spec, 'utf8'), edited);
+      assert.equal(fs.readFileSync(recording, 'utf8'), recorded);
+      assert.ok(!fs.existsSync(path.join(root, '.tmp')));
+      const result = updateRecording(root, opened, changed(), options, { replaceEdited: true });
+      assert.doesNotMatch(fs.readFileSync(spec, 'utf8'), /my own change/);
+      assert.equal(fs.readFileSync(path.join(result.backup, 'specs', 'verify-journey.spec.ts'), 'utf8'), edited);
+    });
+    it('does not take changed line endings for an edit', () => {
+      const { root, spec } = saved();
+      fs.writeFileSync(spec, fs.readFileSync(spec, 'utf8').replace(/\r?\n/g, '\r\n'));
+      assert.deepEqual(openRecording(root, 'alpha', 'verify-journey').editedFiles, []);
+    });
+    it('notices edits in recordings saved before file hashes existed', () => {
+      const { root, spec } = saved();
+      const recording = path.join(root, 'tests', 'alpha', 'verify-journey', 'recordings', 'verify-journey.recording.json');
+      const { files, ...old } = JSON.parse(fs.readFileSync(recording, 'utf8'));
+      assert.ok(files);
+      fs.writeFileSync(recording, JSON.stringify(old));
+      assert.deepEqual(openRecording(root, 'alpha', 'verify-journey').editedFiles, []);
+      fs.appendFileSync(spec, '// edited\n');
+      assert.deepEqual(openRecording(root, 'alpha', 'verify-journey').editedFiles, ['specs/verify-journey.spec.ts']);
+    });
+    it('removes Page Objects the test no longer uses, but not other files', () => {
+      const { root, spec, opened } = saved();
+      const directory = path.dirname(path.dirname(spec));
+      const target = { kind: 'role' as const, chain: { frames: [], parts: [{ kind: 'role' as const, role: 'button', name: 'Pay' }] }, score: 90, code: "page.getByRole('button', { name: 'Pay' })", warnings: [], role: 'button', name: 'Pay', tag: 'button', text: 'Pay', inputType: null, label: null, placeholder: null, testId: null, nameAttr: null, anchor: null, describe: 'button' };
+      const withClick: Step[] = [...steps(), { ...steps()[1], id: 's3', kind: 'click', assertion: undefined, target }];
+      const second = updateRecording(root, opened, withClick, options);
+      const pages = () => fs.existsSync(path.join(directory, 'pages')) ? fs.readdirSync(path.join(directory, 'pages')) : [];
+      assert.ok(pages().length > 0);
+      fs.writeFileSync(path.join(directory, 'pages', 'Mine.ts'), 'export const mine = 1;\n');
+      updateRecording(root, { ...opened, savedAt: second.savedAt }, steps(), { ...options, style: 'flat' });
+      assert.deepEqual(pages(), ['Mine.ts']);
+    });
+    it('never deletes or writes outside the test when the recording file names other paths', () => {
+      const { root, opened } = saved();
+      const recording = path.join(root, 'tests', 'alpha', 'verify-journey', 'recordings', 'verify-journey.recording.json');
+      const outside = path.join(root, 'tests', 'alpha', 'other.ts');
+      fs.writeFileSync(outside, 'keep me');
+      const body = JSON.parse(fs.readFileSync(recording, 'utf8'));
+      body.files['../other.ts'] = 'x'; body.files['specs/../../other.ts'] = 'x';
+      fs.writeFileSync(recording, JSON.stringify(body));
+      updateRecording(root, opened, changed(), options);
+      assert.equal(fs.readFileSync(outside, 'utf8'), 'keep me');
+    });
+    it('does not turn an update into a save under another name', () => {
+      const { root, opened } = saved();
+      assert.throws(() => updateRecording(root, opened, changed(), { ...options, flowName: 'Another journey' }), /name changed/);
+    });
   });
   it('rejects syntax errors and broken imports before saving', () => {
     const root = temporaryProject();

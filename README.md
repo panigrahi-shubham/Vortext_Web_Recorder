@@ -178,7 +178,7 @@ tests/
       recordings/verify-add-product.recording.json
 ```
 
-This nested layout preserves the recorder's working relative imports and prevents Page Object collisions between recordings. Two flows in different modules may have the same name. A second save with an existing name is refused: choose a new name or edit the saved flow directly. Files are never silently overwritten by framework saving. Preview updates automatically; saving remains explicit.
+This nested layout preserves the recorder's working relative imports and prevents Page Object collisions between recordings. Two flows in different modules may have the same name. Saving a new recording under an existing name is refused. To change a saved test, reopen it (next section). Files you edited by hand are never silently overwritten. Preview updates automatically; saving remains explicit.
 
 To edit a saved spec, open its path in your editor, for example:
 
@@ -186,7 +186,17 @@ To edit a saved spec, open its path in your editor, for example:
 notepad tests/my-product/verify-add-product/specs/verify-add-product.spec.ts
 ```
 
-**Run saved test** executes the last saved file, including manual edits. It does not execute later unsaved recording changes. Choose a new test name when saving another version.
+**Run saved test** executes the last saved file, including manual edits. It does not execute later unsaved recording changes. Saving again under the same name updates the test; choose a new test name to keep both versions.
+
+## Reopen and change a saved test
+
+1. Choose the module, pick the test under **Saved test** and click **Open**. Its steps, name and options load, and recording is paused. From the command line: `npm run qa:record -- --module my-product --open verify-add-product`.
+2. Edit, reorder, duplicate or delete steps as usual. If that is all you need, go to step 5.
+3. To add steps, click **Replay steps in browser**. The recorder opens a clean browser session and performs every saved action again, for real: a step that places an order places another one. Then it switches to Record, and new actions are added at the end.
+4. If the replay stops, the panel says at which step and why. Fix that step and click **Continue replay**, or do it yourself in the browser and click **I did this step by hand**. Passwords and other secrets are not saved, so enter them under **Replace secret** (or set the TEST_* variable before starting the recorder).
+5. Click **Save files**. The same test is updated. If you edited any of its files by hand, the panel names them and asks before replacing them.
+
+The replay does not evaluate assertions; use **Run saved test** for that. Every update first copies the previous version to `.tmp/recording-backups/<module>/<test>/`. Those copies are not removed automatically.
 
 ## Modules
 

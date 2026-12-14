@@ -1,6 +1,7 @@
 // Extra feature: every Save also writes the recorded steps as JSON (secrets removed), so the
 // code can be regenerated later with other options without recording again.
 //   npx tsx src/cli.ts generate --from tests/recordings/my-flow.recording.json --style flat
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { generate } from '../codegen/index';
@@ -15,6 +16,13 @@ export interface RecordingFile {
   savedAt: string;
   options: GenerateOptions;
   steps: Step[];
+  /** Hash of each generated file, to notice later whether it was edited by hand. */
+  files?: Record<string, string>;
+}
+
+/** Line endings do not count: Git may change them. */
+export function contentHash(text: string): string {
+  return createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex');
 }
 
 /** Remove secret values so the recording can be committed safely. */
@@ -22,8 +30,9 @@ export function stripSecrets(steps: Step[]): Step[] {
   return steps.map((s) => (s.secret ? { ...s, value: '' } : s));
 }
 
-export function recordingFile(steps: Step[], options: GenerateOptions): GeneratedFile {
+export function recordingFile(steps: Step[], options: GenerateOptions, generated?: GeneratedFile[]): GeneratedFile {
   const body: RecordingFile = { tool: 'tphub-web-recorder', version: 1, savedAt: new Date().toISOString(), options, steps: stripSecrets(steps) };
+  if (generated) body.files = Object.fromEntries(generated.filter((f) => !f.path.startsWith('assets/')).map((f) => [f.path, contentHash(f.content)]));
   return { path: `recordings/${slug(options.flowName)}.recording.json`, content: JSON.stringify(body, null, 2) + '\n' };
 }
 

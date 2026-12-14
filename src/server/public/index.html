@@ -100,12 +100,15 @@
     <div class="opts">
       <label id="moduleLabel" hidden>Module <select id="module"><option value="">Choose a module</option></select></label>
       <button id="refreshModules" hidden>Refresh modules</button>
+      <label id="savedTestsLabel" hidden>Saved test <select id="savedTests"></select></label>
+      <button id="openSaved" hidden>Open</button>
       <label>Test name <input type="text" id="flowName" size="34"></label>
       <label>Style <select id="style"><option value="pom">Page Objects + spec</option><option value="flat">Flat spec</option></select></label>
       <label><input type="checkbox" id="ratio"> coordinates as viewport ratios</label>
       <span class="grow"></span>
       <span id="outDir"></span>
     </div>
+    <div class="opts" id="replayBar" role="status" hidden><span id="replayText"></span><button id="replayStart">Replay steps in browser</button><button id="replaySkip">I did this step by hand</button><button id="replayStop">Stop</button></div>
     <div class="tabs" id="tabs"></div>
     <pre id="preview"></pre><textarea id="codeEditor" hidden spellcheck="false" aria-label="Editable generated code" style="flex:1;min-height:220px;padding:14px;font:13px/1.5 Consolas,monospace;background:var(--code-bg);color:var(--code-ink);resize:vertical"></textarea>
     <div class="opts"><button id="copy">Copy this file</button><button id="editCode">Edit code</button><button id="applyCode" hidden>Apply code edit</button><button id="resetCode">Reset code edits</button><span id="codeEditStatus"></span><button id="runSaved" hidden>Run saved test</button><span id="saveInfo"></span><span id="savedPath"></span></div>
@@ -306,6 +309,22 @@
     $('aiSend').disabled=!aiRequestedTask||aiSettingsDirty||!ai.enabled||!ai.hasKey||ai.busy||!$('aiApprove').checked||!$('aiPreview').value.trim();
     $('aiConfigure').disabled=ai.busy;$('aiClear').disabled=ai.busy;$('aiPreviewButton').disabled=ai.busy;$('aiTask').disabled=ai.busy;
   }
+  function renderReplay(fw) {
+    var r = fw.replay;
+    $('replayBar').hidden = !r;
+    if (!r) return;
+    var stopped = r.status === 'stopped';
+    $('replayText').textContent = {
+      ready: 'Opened for editing; recording is paused. To add steps, replay the saved ones first. This performs every action again in a clean browser.',
+      running: 'Replaying step ' + Math.min(r.done + 1, r.total) + ' of ' + r.total + '…',
+      stopped: 'Replay stopped. ' + (r.message || ''),
+      done: 'Replay finished. Recording is on: new actions are added at the end.'
+    }[r.status];
+    $('replayStart').hidden = r.status === 'running' || r.status === 'done';
+    $('replayStart').textContent = stopped ? 'Continue replay' : 'Replay steps in browser';
+    $('replaySkip').hidden = !stopped;
+    $('replayStop').hidden = r.status !== 'running';
+  }
   function render() {
     renderAi();
     var fw = S.framework;
@@ -318,6 +337,14 @@
         return '<option value="' + esc(name) + '">' + esc(name.replace(/-/g, ' ')) + '</option>';
       }).join('');
       moduleSelect.value = fw.module;
+      var saved = $('savedTests');
+      var chosen = saved.value;
+      $('savedTestsLabel').hidden = $('openSaved').hidden = !fw.recordings.length;
+      if (document.activeElement !== saved) {
+        saved.innerHTML = fw.recordings.map(function (r) { return '<option value="' + esc(r.name) + '">' + esc(r.title) + ' (' + r.steps + ' steps)</option>'; }).join('');
+        if (fw.recordings.some(function (r) { return r.name === chosen; })) saved.value = chosen;
+      }
+      renderReplay(fw);
       $('runSaved').disabled = !fw.savedFile || fw.run.running;
       $('runSaved').title = fw.savedFile || 'Save a test first';
       $('savedPath').textContent = fw.savedFile || '';
@@ -408,11 +435,30 @@
   $('module').onchange = function () { post('/api/module', { module: this.value }).then(function (r) { if(r.error) toast(r.error); }); };
   $('refreshModules').onclick = function () { post('/api/modules').then(function (r) { if(r.error) return toast(r.error); S=r; render(); }); };
   $('runSaved').onclick = function () { post('/api/run').then(function (r) { if(r.error) toast(r.error); }); };
+  $('openSaved').onclick = function () {
+    var name = $('savedTests').value;
+    if (!name) return;
+    if (S.steps.length > 1 && !confirm('Open this saved test? Steps and code edits you have not saved are discarded.')) return;
+    codeDirty = false; showEditor(false);
+    post('/api/recordings/open', { name: name }).then(function (r) {
+      if (r.error) return toast(r.error);
+      S = r; render();
+      var edited = r.framework.opened.editedFiles;
+      if (edited.length) toast('Edited by hand since the last save:\n' + edited.join('\n') + '\nSaving here will ask before replacing them.', 9000);
+    });
+  };
+  function replay(action) { post('/api/replay', { action: action }).then(function (r) { if (r.error) toast(r.error); }); }
+  $('replayStart').onclick = function () { replay('start'); };
+  $('replaySkip').onclick = function () { replay('skip'); };
+  $('replayStop').onclick = function () { replay('stop'); };
   $('undo').onclick = function () { post('/api/undo'); };
   $('clear').onclick = function () { if (confirm('Remove all recorded steps (the first page load is kept)?')) post('/api/clear'); };
   $('clickStyle').onchange = function () { post('/api/click-style', { style: this.value }); };
   $('save').onclick = function () {
     (codeDirty ? applyCodeEdit() : Promise.resolve()).then(function () { return post('/api/options', { flowName: $('flowName').value, style: $('style').value, coordsAsRatio: $('ratio').checked }); }).then(function (r) { if (r.error) throw new Error(r.error); return post('/api/save'); }).then(function (r) {
+      if (r.editedFiles && confirm('You edited these files by hand:\n\n' + r.editedFiles.join('\n') + '\n\nReplace them with the recorder\'s version? A backup is kept in .tmp/recording-backups.')) return post('/api/save', { replaceEdited: true });
+      return r;
+    }).then(function (r) {
       if (!r.entries) return toast('Save failed: ' + (r.error || 'unknown error'));
       toast('Saved\n' + r.entries.map(function (e) { return e.status.padEnd(20) + ' ' + e.file; }).join('\n'), 7000);
     }).catch(function (e) { toast('Save failed: ' + e.message); });
@@ -429,11 +475,14 @@
       codeDirty=false;S=r;render();
     });
   }
+  function showEditor(open) {
+    $('codeEditor').hidden=!open;$('preview').hidden=open;$('applyCode').hidden=!open;
+    $('editCode').textContent=open?'Preview code':'Edit code';
+  }
   $('codeEditor').oninput=function(){codeDirty=true;$('codeEditStatus').textContent='Unapplied code edit';};
   $('editCode').onclick=function(){
     if(codeDirty) return toast('Apply the code edit before closing the editor.');
-    var opening=$('codeEditor').hidden;$('codeEditor').hidden=!opening;$('preview').hidden=opening;$('applyCode').hidden=!opening;
-    $('editCode').textContent=opening?'Preview code':'Edit code';if(opening)$('codeEditor').focus();
+    var opening=$('codeEditor').hidden;showEditor(opening);if(opening)$('codeEditor').focus();
   };
   $('applyCode').onclick=function(){applyCodeEdit().then(function(){toast('Code edit applied. Saving validates TypeScript and imports.');}).catch(function(e){toast(e.message);});};
   $('resetCode').onclick=function(){codeDirty=false;post('/api/code/reset').then(function(r){S=r;render();toast('Generated code restored.');});};

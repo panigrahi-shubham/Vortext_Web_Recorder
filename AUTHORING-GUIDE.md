@@ -68,4 +68,4 @@ Secret fields detected by the recorder use environment variables in generated co
 
 ## Save and run
 
-Choose a test name and click **Save files**, then **Run saved test**. The application modules are still empty in this package; verification tests live separately under test/ and .tmp/. Existing recordings with the same name are protected from overwriting.
+Choose a test name and click **Save files**, then **Run saved test**. The application modules are still empty in this package; verification tests live separately under test/ and .tmp/. A new recording cannot replace an existing test of the same name. To change a saved test, reopen it as described in README.md.
