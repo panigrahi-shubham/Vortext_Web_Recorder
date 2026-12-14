@@ -60,6 +60,7 @@ export interface FlowModel {
 }
 
 const FIELD_KINDS = new Set(['fill', 'select', 'check', 'uncheck', 'upload']);
+const CLICK_KINDS = new Set(['click', 'dblclick', 'rightclick']);
 const ASSERT_KINDS = new Set(['assert', 'waitVisible', 'waitHidden']);
 
 function relUrl(url: string, baseURL?: string): string {
@@ -79,6 +80,9 @@ export function joinSentence(parts: string[]): string {
 export function describeStep(s: Step, baseURL?: string): string {
   const t = s.target;
   const what = t ? t.describe + (t.anchor ? ` in "${t.anchor}"` : '') : 'page';
+  if (s.modifiers?.length && CLICK_KINDS.has(s.kind)) {
+    return `${s.modifiers.map((m) => (m === 'ControlOrMeta' || m === 'Control' ? 'Ctrl' : m)).join('+')}+${describeStep({ ...s, modifiers: undefined }, baseURL).toLowerCase().split(' ')[0]} ${what}`;
+  }
   switch (s.kind) {
     case 'goto':
       return `Open ${relUrl(s.value ?? s.page.url, baseURL)}`;
@@ -154,7 +158,7 @@ export function assertionLine(a: Assertion, target: string | null, pageVar: stri
     case 'countEquals':
       return `await expect(${t}).toHaveCount(${Number(a.expected ?? 0)});`;
     case 'urlMatches':
-      return `await expect(${pageVar}).toHaveURL(${a.regex === false ? q(String(a.expected)) : regexLiteral(String(a.expected))});`;
+      return `await expect(${pageVar}).toHaveURL(${a.regex === false ? q(String(a.expected)) : regexLiteral(String(a.expected))}${a.timeoutMs ? `, { timeout: ${a.timeoutMs} }` : ''});`;
     case 'titleMatches':
       return `await expect(${pageVar}).toHaveTitle(${expectedLiteral(a)});`;
     case 'screenshot':
@@ -281,6 +285,12 @@ function valueExpr(ctx: Ctx, s: Step, fieldParam: string): string {
   return `data.${key}`;
 }
 
+/** Coordinate clicks take no `modifiers` option: hold the keys around them instead. */
+function holdModifiers(s: Step, root: string, lines: string[]): string[] {
+  const held = s.modifiers ?? [];
+  return [...held.map((m) => `await ${root}.keyboard.down(${q(m)});`), ...lines, ...[...held].reverse().map((m) => `await ${root}.keyboard.up(${q(m)});`)];
+}
+
 function coordsCall(ctx: Ctx, s: Step, root: string, locatorExpr: string | null): string[] {
   const c = s.coords!;
   if (s.clickStyle === 'fallback' && locatorExpr) {
@@ -319,12 +329,16 @@ function actionLines(ctx: Ctx, s: Step, root: string, ref: (t: TargetRef) => str
     case 'click':
     case 'dblclick':
     case 'rightclick': {
-      if (useCoords && s.kind === 'click') lines.push(...coordsCall(ctx, s, root, loc));
+      if (useCoords && s.kind === 'click') lines.push(...holdModifiers(s, root, coordsCall(ctx, s, root, loc)));
       else if (useCoords) {
         const c = s.coords!;
-        lines.push(`await ${root}.mouse.${s.kind === 'dblclick' ? 'dblclick' : 'click'}(${c.x}, ${c.y}${s.kind === 'rightclick' ? ", { button: 'right' }" : ''});`);
+        lines.push(...holdModifiers(s, root, [`await ${root}.mouse.${s.kind === 'dblclick' ? 'dblclick' : 'click'}(${c.x}, ${c.y}${s.kind === 'rightclick' ? ", { button: 'right' }" : ''});`]));
       } else if (loc) {
-        lines.push(s.kind === 'click' ? `await ${loc}.click();` : s.kind === 'dblclick' ? `await ${loc}.dblclick();` : `await ${loc}.click({ button: 'right' });`);
+        const options = [
+          ...(s.kind === 'rightclick' ? ["button: 'right'"] : []),
+          ...(s.modifiers?.length ? [`modifiers: [${s.modifiers.map(q).join(', ')}]`] : []),
+        ];
+        lines.push(`await ${loc}.${s.kind === 'dblclick' ? 'dblclick' : 'click'}(${options.length ? `{ ${options.join(', ')} }` : ''});`);
       }
       break;
     }
@@ -449,7 +463,7 @@ export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
   };
   for (const s of steps) {
     const r = routeKey(s);
-    if (s.kind === 'fill' && (s.target?.inputType === 'password' || s.secret)) ctx.hasPasswordOnRoute.add(r);
+    if (s.kind === 'fill' && (s.target?.inputType === 'password' || (s.secret && /passw(or)?d|pwd/i.test([s.target?.name, s.target?.nameAttr, s.target?.placeholder].join(' '))))) ctx.hasPasswordOnRoute.add(r);
     if (!ctx.headingByRoute.has(r)) ctx.headingByRoute.set(r, s.page.heading);
   }
 
@@ -517,17 +531,20 @@ export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
       const args: string[] = [];
       const body: string[] = [];
       const paramTaken = new Set<string>();
+      const rowParams = new Map<string, string>(); // one parameter per row: param + anchor text -> parameter name
       for (const s of g) {
         const refIn = (tt: TargetRef) => {
           const p = prop(cls, tt);
-          if (p.param) {
-            if (!params.includes(p.param)) {
-              params.push(p.param);
-              paramTaken.add(p.param);
-              args.push(q(tt.anchor ?? ''));
-            }
+          if (!p.param) return inClassRef(p);
+          const rowKey = `${p.param}\u0000${tt.anchor ?? ''}`;
+          let param = rowParams.get(rowKey);
+          if (!param) {
+            param = uniqueName(p.param, paramTaken);
+            rowParams.set(rowKey, param);
+            params.push(param);
+            args.push(q(tt.anchor ?? ''));
           }
-          return inClassRef(p);
+          return inClassRef(p, param);
         };
         const valueOf = (st: Step) => {
           const p = prop(cls, st.target!);

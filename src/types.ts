@@ -111,6 +111,7 @@ export interface LocatorChoice {
 }
 
 export type ClickStyle = 'locator' | 'fallback' | 'coords';
+export type ClickModifier = 'Alt' | 'Control' | 'ControlOrMeta' | 'Meta' | 'Shift';
 
 /** A resolved element reference stored on a step. */
 export interface TargetRef {
@@ -158,6 +159,7 @@ export interface Assertion {
   expected?: string | number;
   regex?: boolean; // `expected` is a RegExp source
   attrName?: string;
+  timeoutMs?: number; // only for checks known to need longer than the default
 }
 
 export interface Suggestion {
@@ -214,6 +216,7 @@ export interface Step {
   preAssert: boolean;
   clickStyle: ClickStyle;
   coords?: { x: number; y: number; vw: number; vh: number };
+  modifiers?: ClickModifier[]; // keys held during a click
   suggestions: Suggestion[];
   settleMs?: number;
   settleTimedOut?: boolean;

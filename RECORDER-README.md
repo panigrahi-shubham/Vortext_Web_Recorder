@@ -107,7 +107,7 @@ addToCartButton(itemName: string): Locator {
 | **Settle detection** | After each action it waits until there were no DOM changes and no fetch/XHR for 300 ms (8 s max, long-polling ignored) and shows how long it took. |
 | **Suggested checks** | Compares the page before and after: URL, title, new heading, dialog, toast, alert, checkbox/tab/accordion state, changed text, list length, disappeared spinner/modal. The best one is ticked; you can tick others in the panel. |
 | **Pre-assertions** | `toBeVisible()` before clicks, plus `toBeEnabled()` before fills; skipped when the previous check already proved it. |
-| **Secrets** | Password/token/OTP fields are masked in the JSON and read from an environment variable: `process.env.TEST_PASSWORD ?? data.password`. |
+| **Secrets** | Password, token, OTP/PIN, card number, CVV and similar fields are masked in the JSON and read from an environment variable: `process.env.TEST_PASSWORD ?? data.password`. |
 
 ---
 

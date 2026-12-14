@@ -320,7 +320,7 @@
         inputRow(['text the element should contain'], [stablePartJs(text)], function (v) { emitAssert('textContains', target, v[0]); });
       });
     }
-    if (isField) item('value equals', '"' + String(target.value).slice(0, 40) + '"', function () { emitAssert('valueEquals', target, String(target.value)); });
+    if (isField && !T.isSecretField(target)) item('value equals', '"' + String(target.value).slice(0, 40) + '"', function () { emitAssert('valueEquals', target, String(target.value)); });
     item('attribute equals…', '', function () {
       inputRow(['attribute name', 'value'], ['aria-label', target.getAttribute('aria-label') || ''], function (v) { emitAssert('attributeEquals', target, v[1], v[0]); });
     });

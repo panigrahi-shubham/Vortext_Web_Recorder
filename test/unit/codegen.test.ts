@@ -119,6 +119,16 @@ describe('code generation', () => {
     assert.deepEqual(data, { username: 'standard_user', password: '<password>' });
   });
 
+  it('uses one parameter per row when an action touches two rows', () => {
+    const row = (anchor: string) => target({ name: 'Card', kind: 'scoped', anchor, chain: { frames: [], parts: [{ kind: 'role', role: 'row' }, { kind: 'filter', hasText: anchor }, { kind: 'role', role: 'button', name: 'Card' }] } });
+    const drag = step('drag', row('Apple'), base + '/board', { target2: row('Mango') });
+    const same = step('drag', row('Apple'), base + '/board', { target2: row('Apple') });
+    const code = (s: Step) => generate([login[0], s], { flowName: 'rows', viewport: { width: 1280, height: 720 }, style: 'pom', keepSecrets: false }).files.map((f) => f.content).join('\n');
+    assert.match(code(drag), /\(itemName\)\.dragTo\(this\.\w+\(itemName2\)\)/);
+    assert.match(code(drag), /\('Apple', 'Mango'\)/);
+    assert.match(code(same), /\(itemName\)\.dragTo\(this\.\w+\(itemName\)\)/);
+  });
+
   it('keeps secrets only with --keep-secrets', () => {
     const { files } = generate(login, { flowName: 'Log in', viewport: { width: 1280, height: 720 }, style: 'pom', keepSecrets: true });
     assert.equal(JSON.parse(files.find((f) => f.path.endsWith('.data.json'))!.content).password, 'secret');
