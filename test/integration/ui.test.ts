@@ -129,6 +129,7 @@ describe(`toolbar and panel (${HEADED ? 'headed' : 'headless'})`, () => {
     await assertCardCount(pp, session.steps.length);
     // toggle a pre-assertion and switch a click to "locator + point" from the panel UI
     const loginCard = pp.locator('.card').filter({ hasText: 'Click button "Login"' });
+    await loginCard.locator('.title').click(); // only the newest step is open
     await loginCard.locator('input[data-act="pre"]').uncheck();
     await loginCard.locator('select[data-act="style"]').selectOption('fallback');
     await pp.waitForFunction(() => document.getElementById('tabs')!.textContent!.includes('utils/smart.ts'));

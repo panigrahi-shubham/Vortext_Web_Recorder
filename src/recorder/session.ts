@@ -8,6 +8,7 @@ import { chromium, firefox, webkit, selectors, type Browser, type BrowserContext
 import { generate } from '../codegen/index';
 import { containerPart } from '../locators/candidates';
 import { describeChain, renderChain, toLocator } from '../locators/render';
+import { envVarName, paramName, propName } from '../codegen/naming';
 import { chooseLocator, frameSelectors, toTargetRef } from '../locators/verify';
 import { diffSnapshots, routePattern, urlRegexSource } from '../suggest/suggest';
 import type {
@@ -82,6 +83,21 @@ export interface StepPatch {
   value?: string;
 }
 
+/** Progress of replaying a reopened recording, so that recording can continue from its end. */
+export interface ReplayState {
+  status: 'ready' | 'running' | 'stopped' | 'done';
+  done: number; // steps already replayed
+  total: number;
+  message: string | null; // why it stopped
+}
+
+export interface LoadOptions {
+  viewport?: { width: number; height: number };
+  testIdAttr?: string;
+  storageState?: string;
+  assetsDir?: string; // where the files for upload steps are kept
+}
+
 const CLICK_KINDS = new Set(['click', 'dblclick', 'rightclick']);
 const ASSERT_KINDS = new Set(['assert', 'waitVisible', 'waitHidden']);
 
@@ -104,6 +120,16 @@ export class RecorderSession extends EventEmitter {
   private knownUrl = new WeakMap<Page, string>();
   /** Pages with a navigation under way that the page itself started (not the address bar). */
   private appNavigations = new WeakSet<Page>();
+  /** Set while a reopened recording is loaded; null for a normal recording. */
+  replayState: ReplayState | null = null;
+  private replayed = new Set<string>(); // ids of the steps already replayed
+  private recordedSinceLoad = new Set<string>(); // the user did these in the browser already
+  private replayStep: Step | null = null;
+  private stoppedAt: Step | null = null; // the step a stopped replay is waiting for
+  private stopReplay = false;
+  private contextReady = false; // a clean context was opened for the current replay
+  private assetsDir: string | null = null;
+  private replayEndedAt = 0;
   private log: (m: string) => void;
 
   constructor(readonly opts: SessionOptions) {
@@ -131,14 +157,18 @@ export class RecorderSession extends EventEmitter {
     if (this.opts.testIdAttr !== 'data-testid') selectors.setTestIdAttribute(this.opts.testIdAttr);
     // We handle Ctrl+C ourselves (save first, then close), so Playwright must not exit for us.
     this.browser = await engine.launch({ headless: this.opts.headless ?? false, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
-    let storageState: string | undefined;
+    await this.openContext();
+  }
+
+  /** A clean browser context with the capture script installed. */
+  private async openContext(): Promise<void> {
     if (this.opts.storageState) {
       if (!fs.existsSync(this.opts.storageState)) throw new Error(`--storage-state file not found: ${this.opts.storageState}`);
       // PowerShell may have written it as UTF-16; Playwright expects UTF-8 JSON.
       const parsed = JSON.parse(readTextFile(this.opts.storageState));
       this.context = await this.browser.newContext({ viewport: this.opts.viewport, storageState: parsed, acceptDownloads: true });
     } else {
-      this.context = await this.browser.newContext({ viewport: this.opts.viewport, storageState, acceptDownloads: true });
+      this.context = await this.browser.newContext({ viewport: this.opts.viewport, acceptDownloads: true });
     }
     await this.context.exposeBinding('__tphubEmit', (source, evt: PageEvent) => {
       if (evt.type === 'appNavigation' || evt.type === 'appNavigationEnd') {
@@ -146,11 +176,12 @@ export class RecorderSession extends EventEmitter {
         else this.appNavigations.delete(source.page);
         return;
       }
+      if (this.replayStep) return; // saved steps are being replayed, nothing is recorded
       this.eventCounter++;
       void this.enqueue(source.page, source.frame, evt);
     });
     await this.context.exposeBinding('__tphubCall', (source, cmd: string, payload: unknown) => this.onCall(source.page, source.frame, cmd, payload));
-    await this.context.addInitScript({ content: buildInitScript({ testIdAttr: this.opts.testIdAttr, capture: true, ui: !!this.opts.ui, mode: this.mode, ...this.opts.pageFlags }) });
+    await this.context.addInitScript({ content: buildInitScript({ testIdAttr: this.opts.testIdAttr, capture: true, ui: !!this.opts.ui, mode: 'record', ...this.opts.pageFlags }) });
     this.context.on('page', (p) => this.wirePage(p));
   }
 
@@ -164,6 +195,7 @@ export class RecorderSession extends EventEmitter {
     p.on('download', (d) => this.onDownload(d));
     p.on('framenavigated', (f) => this.onNavigated(p, f));
     p.on('close', () => this.emitUpdate());
+    if (this.replayStep) return this.emitUpdate(); // the recording already knows about this popup
     const tab = this.pages.indexOf(p);
     // the popup event can arrive after the step that opened it was finished
     const recent = !this.current && Date.now() - this.lastStepDoneAt < 3000 ? this.steps[this.steps.length - 1] : null;
@@ -611,11 +643,13 @@ export class RecorderSession extends EventEmitter {
 
   private push(step: Step): void {
     this.steps.push(step);
+    if (this.replayState) this.recordedSinceLoad.add(step.id);
     this.emitUpdate();
   }
 
   private async onDialog(d: Dialog): Promise<void> {
     const step = this.current;
+    if (this.replayStep?.dialog?.action === 'dismiss') return void (await d.dismiss().catch(() => {}));
     if (step) step.dialog = { type: d.type(), message: d.message(), action: 'accept' };
     try {
       if (d.type() === 'prompt') await d.accept(d.defaultValue());
@@ -668,7 +702,7 @@ export class RecorderSession extends EventEmitter {
       const tab = Math.max(0, this.pages.indexOf(page));
       const last = this.steps.at(-1);
       const assertion: Assertion = { type: 'urlMatches', target: null, expected: urlRegexSource(url), regex: true };
-      const waited = last ? arrived - last.createdAt : 0;
+      const waited = last ? arrived - Math.max(last.createdAt, this.replayEndedAt) : 0;
       if (waited > 2000) assertion.timeoutMs = Math.max(10000, Math.ceil((waited * 2) / 1000) * 1000); // the default is 5 s
       if (last && last.page.tab === tab && !ASSERT_KINDS.has(last.kind)) {
         last.suggestions.push({ id: `${last.id}-redirect`, assertion, label: `URL changed to ${routePattern(url)}`, reason: 'navigated', score: 95, accepted: true, pageUrl: url });
@@ -737,6 +771,178 @@ export class RecorderSession extends EventEmitter {
 
   defaultClickStyle: ClickStyle = 'locator';
 
+  // ---------------------------------------------------------------- reopened recordings
+
+  /** Load saved steps for editing. Recording pauses, because the browser is not at the end of the test. */
+  async load(steps: Step[], options: LoadOptions = {}): Promise<void> {
+    if (this.lock.busy) throw new Error('Wait for the current action to finish before opening a test.');
+    if (steps[0]?.kind !== 'goto') throw new Error('This recording does not start by opening a page, so it cannot be reopened.');
+    await this.setMode('pause');
+    this.steps = structuredClone(steps);
+    this.seq = Math.max(this.seq, ...this.steps.map((s) => Number(/^step-(\d+)$/.exec(s.id)?.[1] ?? 0)));
+    if (options.viewport) this.opts.viewport = options.viewport;
+    if (options.testIdAttr && options.testIdAttr !== this.opts.testIdAttr) {
+      this.opts.testIdAttr = options.testIdAttr;
+      selectors.setTestIdAttribute(options.testIdAttr);
+    }
+    this.opts.storageState = options.storageState;
+    this.assetsDir = options.assetsDir ?? null;
+    this.lastError = null;
+    this.replayed.clear();
+    this.recordedSinceLoad.clear();
+    this.stoppedAt = null;
+    this.contextReady = false;
+    for (const p of this.pages) this.knownUrl.delete(p); // this tab is not part of the test: do not record where it goes
+    this.setReplay('ready');
+  }
+
+  private setReplay(status: ReplayState['status'], message: string | null = null): void {
+    this.replayState = { status, done: this.steps.filter((s) => this.replayed.has(s.id)).length, total: this.steps.length, message };
+    this.emitUpdate();
+  }
+
+  /** Ask a running replay to stop after the current step. */
+  cancelReplay(): void {
+    this.stopReplay = true;
+  }
+
+  /**
+   * Run the loaded steps in a clean browser context, then switch to Record mode.
+   * Calling it again after a stop continues with the step that stopped. `skip` leaves that
+   * step to the user, who did it by hand in the browser.
+   */
+  async replayLoaded(opts: { skip?: boolean } = {}): Promise<ReplayState> {
+    if (!this.replayState) throw new Error('Open a saved test first.');
+    if (this.replayState.status === 'running' || this.lock.busy) throw new Error('The browser is busy. Wait for the current action to finish.');
+    if (this.replayState.status === 'done') throw new Error('This test was already replayed. Open it again to start over.');
+    // Edits before the stopping point change the saved test, not the browser: never go back for them.
+    const next = () => {
+      const last = this.steps.reduce((at, s, i) => (this.replayed.has(s.id) ? i : at), -1);
+      return this.steps.find((s, i) => i > last && !this.recordedSinceLoad.has(s.id));
+    };
+    // no-op when the action ran and only the check after it failed
+    if (opts.skip && this.stoppedAt) this.replayed.add(this.stoppedAt.id);
+    this.stoppedAt = null;
+    this.stopReplay = false;
+    this.setReplay('running');
+    await this.lock.run(async () => {
+      let step: Step | undefined;
+      try {
+        await this.setMode('pause');
+        if (!this.contextReady) await this.startCleanContext();
+        while ((step = next())) {
+          if (this.stopReplay) {
+            this.stoppedAt = step;
+            return this.setReplay('stopped', `Stopped before step ${this.steps.indexOf(step) + 1}.`);
+          }
+          this.replayStep = step;
+          await this.replayOne(step);
+          this.setReplay('running');
+        }
+        this.replayStep = null;
+        for (const p of this.pages) if (!p.isClosed()) this.knownUrl.set(p, p.url());
+        const page = this.currentPage();
+        if (page) this.lastSnap.set(page, await this.snapshotFresh(page, null));
+        this.replayEndedAt = this.lastStepDoneAt = Date.now();
+        await this.setMode('record');
+        this.setReplay('done');
+      } catch (e) {
+        const message = e instanceof Error ? e.message.split('\n')[0] : String(e);
+        this.stoppedAt = step ?? null;
+        this.setReplay('stopped', step ? `Step ${this.steps.indexOf(step) + 1}: ${message}` : message);
+      } finally {
+        this.replayStep = null;
+      }
+    });
+    return this.replayState;
+  }
+
+  /** The saved test starts in a clean browser, so its replay must too (no leftover login or cart). */
+  private async startCleanContext(): Promise<void> {
+    const old = this.context;
+    await this.openContext();
+    old.removeAllListeners('page');
+    this.pages = []; // before closing the old tabs: the recorder quits when every known tab is closed
+    this.lastStepDoneAt = 0; // the new tab is not a popup of the last step
+    this.wirePage(await this.context.newPage());
+    this.clipboard = null;
+    this.contextReady = true;
+    await old.close().catch(() => {});
+  }
+
+  private async replayOne(step: Step): Promise<void> {
+    const page = this.pages[step.page.tab];
+    if (!page || page.isClosed()) throw new Error(`browser tab ${step.page.tab + 1} is not open. The step before it may not have opened it this time.`);
+    const target = step.target;
+    const timeout = 10000;
+    if (step.kind === 'goto') await page.goto(step.value ?? step.page.url, { waitUntil: 'domcontentloaded' });
+    else if (step.kind === 'waitVisible' || step.kind === 'waitHidden') {
+      if (target && target.kind !== 'coords') await toLocator(page, target.chain).waitFor({ state: step.kind === 'waitVisible' ? 'visible' : 'hidden', timeout });
+    } else if (step.kind === 'upload') {
+      const files = (step.files ?? []).map((f) => path.join(this.assetsDir ?? '', path.basename(f)));
+      const missing = files.find((f) => !this.assetsDir || !fs.existsSync(f));
+      if (missing || !target) throw new Error(`the file to upload is missing: ${missing ?? 'no target'}. Put it there, or choose the file in the browser by hand.`);
+      await toLocator(page, target.chain).setInputFiles(files, { timeout });
+    } else if (step.kind !== 'assert') await this.replayAction(page, step);
+    // From here the action has happened: trying again must not repeat it.
+    this.replayed.add(step.id);
+
+    if (step.popup) {
+      const until = Date.now() + timeout;
+      while (!this.pages[step.popup.tab] && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+      const popup = this.pages[step.popup.tab];
+      if (!popup) throw new Error('the action ran, but it did not open a new tab this time.');
+      await popup.waitForLoadState('domcontentloaded').catch(() => {});
+      await waitForSettle(popup, this.trackers.get(popup)!, { quietMs: this.opts.quietMs, timeoutMs: this.opts.settleTimeoutMs });
+    }
+    if (page.isClosed()) return;
+    await waitForSettle(page, this.trackers.get(page)!, { quietMs: this.opts.quietMs, timeoutMs: this.opts.settleTimeoutMs });
+    const url = step.suggestions.find((s) => s.accepted && s.assertion.type === 'urlMatches' && s.assertion.regex)?.assertion;
+    if (url) {
+      await page.waitForURL(new RegExp(String(url.expected)), { waitUntil: 'domcontentloaded', timeout: url.timeoutMs ?? timeout }).catch(() => {
+        throw new Error(`the action ran, but the page is ${page.url()} and not ${String(url.expected).replace(/\\/g, '')}.`);
+      });
+      await waitForSettle(page, this.trackers.get(page)!, { quietMs: this.opts.quietMs, timeoutMs: this.opts.settleTimeoutMs });
+    }
+  }
+
+  private async replayAction(page: Page, saved: Step): Promise<void> {
+    const step = { ...saved, warnings: [] as string[] };
+    if (step.kind === 'fill' && step.secret && !step.value) {
+      const name = envVarName(paramName(propName(step.target!)));
+      step.value = process.env[name];
+      if (!step.value) throw new Error(`secrets are not saved. Enter it under "Replace secret" on this step (or set ${name} before starting the recorder).`);
+    }
+    const usePoint = step.clickStyle === 'coords' && !!step.coords;
+    const frame = await this.frameFor(page, usePoint ? [] : step.target?.chain.frames ?? []);
+    const asChoice = (t: TargetRef | null | undefined): LocatorChoice | null =>
+      t && t.kind !== 'coords' && !usePoint
+        ? { best: { kind: t.kind, chain: t.chain, base: t.score, score: t.score, dynamic: false, warnings: [], code: t.code, verification: null, usable: true }, alternatives: [] }
+        : null;
+    await this.withSuppress(frame, async () => {
+      if (CLICK_KINDS.has(step.kind)) await frame.evaluate('window.__tphub && (window.__tphub.replayPresses = 0)').catch(() => {});
+      try {
+        await this.replay(page, frame, step, asChoice(step.target), asChoice(step.target2));
+      } catch (e) {
+        if (!CLICK_KINDS.has(step.kind)) throw e;
+        if (await this.clickReachedPage(frame)) return; // it was clicked: never click twice
+        if (step.clickStyle !== 'fallback' || !step.coords) throw e;
+        await this.clickPoint(page, step);
+      }
+    });
+    if (step.warnings.length) throw new Error(step.warnings[0]); // replay() reports unsupported steps this way
+  }
+
+  private async frameFor(page: Page, frames: string[]): Promise<Frame> {
+    let frame = page.mainFrame();
+    for (const selector of frames) {
+      const inner = await (await frame.locator(selector).elementHandle({ timeout: 10000 }))?.contentFrame();
+      if (!inner) throw new Error(`the frame ${selector} was not found.`);
+      frame = inner;
+    }
+    return frame;
+  }
+
   // ---------------------------------------------------------------- commands (panel and toolbar)
 
   async setMode(mode: Mode): Promise<void> {
@@ -753,13 +959,14 @@ export class RecorderSession extends EventEmitter {
   }
 
   undo(): Step | null {
-    if (this.steps.length <= 1) return null;
+    if (this.steps.length <= 1 || this.replayState?.status === 'running') return null;
     const s = this.steps.pop()!;
     this.emitUpdate();
     return s;
   }
 
   clear(): void {
+    if (this.replayState?.status === 'running') return;
     this.steps = this.steps.filter((s, i) => i === 0 && s.kind === 'goto');
     this.emitUpdate();
   }

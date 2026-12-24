@@ -45,6 +45,8 @@ Checkboxes and radios expose **Check / enable**. Checkboxes also expose **Unchec
 
 ## Edit recorded steps
 
+The panel lists one row per step. The newest step is open; click any other step to open its controls. The line beside the steps swings to the right where a locator is weak, and the number on the right is its strength out of 100.
+
 Each text step has editable text, entry method and typing delay. Secret steps have a replacement password input instead of displaying their current value.
 
 **Duplicate step** inserts a copy after the selected step. **Copy locator** copies the locator string. Drag the step number handle to reorder, or delete a step.
@@ -68,4 +70,4 @@ Secret fields detected by the recorder use environment variables in generated co
 
 ## Save and run
 
-Choose a test name and click **Save files**, then **Run saved test**. The application modules are still empty in this package; verification tests live separately under test/ and .tmp/. Existing recordings with the same name are protected from overwriting.
+Choose a test name and click **Save files**, then **Run saved test**. The application modules are still empty in this package; verification tests live separately under test/ and .tmp/. A new recording cannot replace an existing test of the same name. To change a saved test, reopen it as described in README.md.

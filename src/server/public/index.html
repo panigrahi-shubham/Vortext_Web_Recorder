@@ -5,148 +5,277 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vortex QA Recorder</title>
 <style>
+  /* Modelled on a strip-chart recorder: tinted paper, a drawn trace, red only for the live pen and errors. */
   :root {
-    --bg: #f5f6f8; --panel: #ffffff; --ink: #18202f; --muted: #667085; --line: #e3e6eb;
-    --accent: #3157d5; --accent-ink: #ffffff; --green: #16a34a; --amber: #d97706; --red: #dc2626;
-    --code-bg: #0f172a; --code-ink: #e2e8f0; --str: #a5d6a7; --kw: #93c5fd; --cm: #94a3b8; --num: #fcd34d;
-    --chip: #eef2ff;
+    color-scheme: light dark;
+    --paper: #e6efe9; --sheet: #f7fbf8; --field: #ffffff; --ink: #14302a; --soft: #4d665f; --rule: #c5d6cc; --grid: #d3e1d9;
+    --act: #17473b; --act-ink: #f7fbf8; --sel: #d5e6dc;
+    --pen: #bf2433; --strong: #1c7350; --fair: #8f5400; --weak: #bf2433;
+    --str: #1c6b4a; --kw: #1f4fa3; --cm: #5b7069; --num: #8f5400;
+    --ui: "Segoe UI", system-ui, sans-serif;
+    --din: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+    --code: "Cascadia Code", Consolas, Menlo, monospace;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #0b0f17; --panel: #121826; --ink: #e5e7eb; --muted: #9aa4b2; --line: #1f2937; --chip: #1e2640; }
+    :root {
+      --paper: #13231e; --sheet: #1a2e28; --field: #13231e; --ink: #e3f0ea; --soft: #a3bdb3; --rule: #36524a; --grid: #243b34;
+      --act: #bfe3d2; --act-ink: #10271f; --sel: #2a463d;
+      --pen: #ff8577; --strong: #66cfa3; --fair: #ecac4c; --weak: #ff8577;
+      --str: #8fd9b6; --kw: #9cc2ff; --cm: #93ada3; --num: #ecac4c;
+    }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 13px/1.45 "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--ink); height: 100vh; display: flex; flex-direction: column; }
-  header { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 15px; margin: 0; letter-spacing: .2px; }
-  .pill { padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 12px; }
-  .pill.recording { background: #fee2e2; color: #b91c1c; }
-  .pill.paused { background: #e5e7eb; color: #374151; }
-  .pill.busy { background: #fef3c7; color: #92400e; }
-  .meta { color: var(--muted); display: flex; gap: 14px; flex-wrap: wrap; min-width: 0; }
-  .meta b { color: var(--ink); font-weight: 600; }
-  .meta .url { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 14px/1.45 var(--ui); background: var(--paper); color: var(--ink); }
+  h1, h2 { font-family: var(--din); font-weight: 600; margin: 0; }
+  h1 { font-size: 18px; }
+  h2 { font-size: 16px; }
+  code, pre, #codeEditor, #aiPreview, #aiResult { font-family: var(--code); font-variant-ligatures: none; }
+
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button, select, input:not([type=checkbox]), textarea { border: 1px solid var(--rule); border-radius: 4px; background: var(--field); min-width: 0; max-width: 100%; }
+  button { background: transparent; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { background: var(--sel); }
+  button:disabled { opacity: .5; cursor: default; }
+  select { padding: 4px 6px; }
+  input:not([type=checkbox]), textarea { padding: 4px 8px; }
+  input[type=checkbox] { accent-color: var(--act); margin: 0; width: 15px; height: 15px; flex: none; }
+  textarea { width: 100%; resize: vertical; }
+  :focus-visible { outline: 2px solid var(--act); outline-offset: 1px; }
+  button.quiet { border-color: transparent; color: var(--soft); }
+  button.primary { background: var(--act); border-color: var(--act); color: var(--act-ink); font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: var(--act); filter: brightness(1.15); }
   .grow { flex: 1; }
-  button, select, input[type=text] { font: inherit; color: inherit; }
-  button { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-  button:hover { border-color: var(--accent); }
-  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-  button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-  select, input[type=text] { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
-  .modes { display: flex; gap: 4px; flex-wrap: wrap; }
-  main { flex: 1; display: grid; grid-template-columns: minmax(340px, 44%) 1fr; min-height: 0; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; grid-auto-rows: minmax(300px, auto); overflow: auto; } }
-  #steps { overflow: auto; padding: 12px; border-right: 1px solid var(--line); }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+  .soft { color: var(--soft); }
+
+  /* header: what is being recorded, and what the next click will do */
+  header { flex: none; background: var(--sheet); border-bottom: 1px solid var(--rule); padding: 10px 16px; display: grid; gap: 8px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; min-width: 0; }
+  #status { font-family: var(--din); font-weight: 600; display: inline-flex; align-items: center; gap: 7px; }
+  #status::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; }
+  #status.recording, #status.busy { color: var(--pen); }
+  #status.recording::before, #status.busy::before { background: currentColor; }
+  #url { flex: 1 1 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #modes { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  #modes .group { display: flex; border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; }
+  #modes button { border: 0; border-radius: 0; padding: 5px 11px; font-family: var(--din); }
+  #modes button + button { border-left: 1px solid var(--rule); }
+  #modes button:focus-visible { outline-offset: -2px; }
+  #modes button.on { background: var(--act); color: var(--act-ink); }
+  .field { display: inline-flex; gap: 6px; align-items: center; color: var(--soft); min-width: 0; }
+  .field > select, .field > input { color: var(--ink); }
+  #views { display: none; }
+
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(360px, 44%) minmax(0, 1fr); }
+  .pane { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+  .pane > .bar { flex: none; padding: 8px 16px; }
+
+  /* steps: one row each on the chart; the trace is drawn by drawTrace() */
+  #stepsPane { border-right: 1px solid var(--rule); }
+  #replayBar { flex: none; background: var(--sel); padding: 10px 16px; display: grid; gap: 8px; }
+  #replayText { overflow-wrap: anywhere; }
+  #steps { flex: 1; min-height: 0; overflow: auto; }
+  #track { position: relative; list-style: none; margin: 0; padding: 0 0 16px; min-height: 100%;
+    background: linear-gradient(var(--grid), var(--grid)) 12px 0 / 1px 100% no-repeat, linear-gradient(var(--grid), var(--grid)) 22px 0 / 1px 100% no-repeat, linear-gradient(var(--grid), var(--grid)) 34px 0 / 1px 100% no-repeat, linear-gradient(var(--grid), var(--grid)) 52px 0 / 1px 100% no-repeat; }
+  #trace { position: absolute; left: 0; top: 0; width: 60px; overflow: visible; pointer-events: none; }
+  #trace path { fill: none; stroke: var(--act); stroke-width: 2; }
+  #trace circle { fill: var(--act); stroke: var(--paper); stroke-width: 2; }
+  #trace .strong { fill: var(--strong); } #trace .fair { fill: var(--fair); } #trace .weak { fill: var(--weak); }
+  #trace .none { fill: var(--paper); stroke: var(--act); }
+  #trace .live { fill: var(--pen); }
+  .card { position: relative; margin-left: 60px; padding: 8px 12px 9px 0; border-bottom: 1px solid var(--rule); }
   .card.dragging { opacity: .4; }
-  .card.over { border-color: var(--accent); }
-  .card .top { display: flex; gap: 8px; align-items: center; }
-  .num { font-weight: 700; color: var(--muted); min-width: 22px; cursor: grab; }
-  .kind { background: var(--chip); color: var(--accent); border-radius: 5px; padding: 0 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; }
-  .title { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .del { border: 0; background: transparent; color: var(--muted); font-size: 16px; padding: 0 4px; }
-  .del:hover { color: var(--red); }
-  .loc { margin-top: 6px; display: flex; gap: 6px; align-items: flex-start; }
-  .loc code { font: 12px/1.4 Consolas, Menlo, monospace; word-break: break-all; }
-  .score { display: inline-block; min-width: 32px; text-align: center; border-radius: 10px; padding: 0 6px; font-weight: 700; font-size: 11px; color: #fff; flex: none; }
-  .score.green { background: var(--green); } .score.amber { background: var(--amber); } .score.red { background: var(--red); }
-  .warn { color: var(--amber); font-size: 12px; margin-top: 3px; }
-  .warn::before { content: "⚠ "; }
-  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 8px; color: var(--muted); }
-  .row label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
-  .sugs { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 6px; }
-  .sugs .h { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .3px; }
-  .sug { display: flex; gap: 6px; align-items: flex-start; margin-top: 3px; }
-  .sug code { font: 11px/1.4 Consolas, Menlo, monospace; color: var(--muted); display: block; word-break: break-all; }
-  .settle { font-size: 11px; color: var(--muted); }
-  #code { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: auto; }
-  #code > .opts, #code > .tabs { flex-shrink: 0; }
-  header, #aiPanel, #runOutput { flex-shrink: 0; }
-  .tabs { display: flex; gap: 2px; padding: 8px 10px 0; flex-wrap: wrap; align-items: flex-end; background: var(--panel); border-bottom: 1px solid var(--line); }
-  .tab { border: 1px solid var(--line); border-bottom: 0; border-radius: 6px 6px 0 0; background: var(--bg); padding: 4px 10px; }
-  .tab.on { background: var(--code-bg); color: var(--code-ink); border-color: var(--code-bg); }
-  .opts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 10px; background: var(--panel); border-bottom: 1px solid var(--line); color: var(--muted); }
-  pre { margin: 0; flex: 1; overflow: auto; background: var(--code-bg); color: var(--code-ink); padding: 14px; font: 12.5px/1.55 Consolas, Menlo, monospace; tab-size: 2; }
-  .s { color: var(--str); } .k { color: var(--kw); } .c { color: var(--cm); font-style: italic; } .n { color: var(--num); }
-  #toast { position: fixed; right: 16px; bottom: 16px; background: var(--ink); color: var(--panel); padding: 10px 14px; border-radius: 8px; white-space: pre; font: 12px/1.5 Consolas, Menlo, monospace; display: none; max-width: 80vw; overflow: auto; }
-  .empty { color: var(--muted); padding: 20px; text-align: center; }
-  .err { background: #fee2e2; color: #991b1b; padding: 6px 10px; border-radius: 6px; margin-bottom: 10px; }
-  input.note { width: 100%; margin-top: 6px; }
+  .card.over { box-shadow: 0 -2px 0 var(--act); }
+  .card .top { display: flex; gap: 6px; align-items: baseline; }
+  .num { font-family: var(--din); font-weight: 600; color: var(--soft); min-width: 22px; text-align: right; user-select: none; }
+  .num[draggable=true] { cursor: grab; }
+  .title { flex: 1; min-width: 0; border: 0; padding: 0 4px; text-align: left; font-weight: 600; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .card.open .title { -webkit-line-clamp: none; }
+  .title:hover:not(:disabled) { background: none; text-decoration: underline; text-underline-offset: 3px; }
+  .score { font-family: var(--din); font-weight: 600; flex: none; }
+  .score.strong { color: var(--strong); } .score.fair { color: var(--fair); } .score.weak { color: var(--weak); }
+  .del { flex: none; border-color: transparent; color: var(--soft); padding: 0 6px; font-size: 13px; }
+  .del:hover:not(:disabled) { color: var(--weak); }
+  .under { margin-left: 32px; }
+  .loc { font-size: 12px; color: var(--soft); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card.open .loc { white-space: normal; overflow-wrap: anywhere; }
+  .warn { color: var(--fair); font-size: 13px; }
+  .sum { color: var(--soft); font-size: 13px; }
+  .card.open .sum { display: none; }
+  .body { display: grid; gap: 10px; padding-top: 10px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+  .row label, .wide { display: inline-flex; gap: 6px; align-items: center; color: var(--soft); min-width: 0; }
+  .row select, .row input, .wide > * { color: var(--ink); }
+  .wide { display: grid; gap: 3px; }
+  .row input[type=number] { width: 70px; }
+  .sugs { display: grid; gap: 6px; }
+  .sugs .h { font-weight: 600; }
+  .sug { display: flex; gap: 8px; align-items: flex-start; }
+  .sug input { margin-top: 3px; }
+  .sug code { font-size: 12px; color: var(--soft); display: block; overflow-wrap: anywhere; }
+  .settle { color: var(--soft); font-size: 13px; }
+  #head { margin-left: 60px; padding: 10px 12px 0 32px; color: var(--soft); }
+  .empty { padding: 24px 16px; color: var(--soft); }
+  .err { background: var(--sheet); border-left: 4px solid var(--weak); padding: 8px 12px; margin: 0 12px 8px 60px; overflow-wrap: anywhere; }
+
+  /* test details, files and code */
+  #code { background: var(--sheet); overflow: auto; }
+  #setup { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 10px; align-items: center; padding: 12px 16px; }
+  #setup .line { display: contents; }
+  #setup .line > label { color: var(--soft); }
+  #setup .line > :nth-child(2) { width: 100%; }
+  #setup .line > :nth-child(2):last-child { grid-column: 2 / -1; }
+  #output { grid-column: 1 / -1; }
+  summary { cursor: pointer; }
+  #output summary { color: var(--soft); }
+  #output .bar { padding-top: 8px; }
+  #outDir { overflow-wrap: anywhere; }
+  #tabs { flex: none; display: flex; flex-wrap: wrap; gap: 0 4px; padding: 0 12px; border-bottom: 1px solid var(--rule); }
+  .tab { border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 6px 6px 5px; }
+  .tab .dir { color: var(--soft); }
+  .tab.on { border-bottom-color: var(--act); font-weight: 600; }
+  .tab.edited::after { content: " (edited)"; color: var(--fair); font-weight: 400; }
+  #preview, #codeEditor { margin: 0; flex: 1 0 auto; height: 0; min-height: 220px; overflow: auto; padding: 14px 16px; font-size: 13px; line-height: 1.6; tab-size: 2; background: var(--field); }
+  #codeEditor { border: 0; border-radius: 0; resize: none; }
+  #codeEditor:focus-visible { outline-offset: -2px; }
+  #codeBar { border-top: 1px solid var(--rule); }
+  .s { color: var(--str); } .k { color: var(--kw); } .c { color: var(--cm); } .n { color: var(--num); }
+
+  #aiPanel { flex: none; border-top: 1px solid var(--rule); padding: 10px 16px; }
+  #aiPanel summary { font-family: var(--din); font-weight: 600; }
+  #aiPanel section { display: grid; gap: 8px; padding: 12px 0; max-width: 78ch; }
+  #aiPanel p { margin: 0; color: var(--soft); }
+  #aiPanel textarea { font-size: 12px; min-height: 110px; }
+  #aiPanel input[type=number] { width: 80px; }
+  #aiStatus, #aiMessage { overflow-wrap: anywhere; }
+
+  /* result of the last run, then the two actions that finish the job */
+  #runPanel { flex: none; background: var(--sheet); border-top: 1px solid var(--rule); }
+  #runPanel .bar { padding: 8px 16px; }
+  #runTitle.pass { color: var(--strong); } #runTitle.fail { color: var(--weak); }
+  #runOutput { margin: 0; max-height: 26vh; overflow: auto; padding: 0 16px 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+  footer { flex: none; background: var(--sheet); border-top: 1px solid var(--rule); padding: 10px 16px; display: flex; gap: 10px; align-items: center; }
+  #saveState { flex: 1; min-width: 0; display: grid; }
+  #saveState span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  footer button { padding: 6px 14px; }
+  #toast { position: fixed; right: 16px; bottom: 68px; z-index: 2; background: var(--ink); color: var(--paper); padding: 10px 14px; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; display: none; max-width: min(560px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    #trace .live.on { animation: pen 1.6s ease-in-out infinite; }
+    @keyframes pen { 50% { opacity: .35; } }
+  }
+  /* narrow window beside the site: one pane at a time */
+  @media (max-width: 899px) {
+    #views { display: flex; }
+    #views button { flex: 1; border-radius: 0; }
+    #views button.on { background: var(--act); color: var(--act-ink); }
+    main { grid-template-columns: minmax(0, 1fr); }
+    body[data-view=steps] #code, body[data-view=code] #stepsPane { display: none; }
+    #stepsPane { border-right: 0; }
+    .optional { display: none; }
+  }
 </style>
 </head>
-<body>
+<body data-view="steps">
 <header>
-  <h1>Vortex QA Recorder</h1>
-  <span id="status" class="pill recording">recording</span>
-  <div class="meta">
-    <span>URL <b class="url" id="url">–</b></span>
-    <span>Page object <b id="pageObject">–</b></span>
-    <span>Settle <b id="settle">–</b></span>
+  <div class="bar">
+    <h1>Vortex QA Recorder</h1>
+    <span id="status" class="recording" role="status">Recording</span>
+    <span id="url" class="soft"></span>
+    <span class="soft optional">Page object <b id="pageObject">none yet</b></span>
+    <span class="soft optional" title="How long the page took to become quiet after the last step">Settled in <b id="settle">–</b></span>
+    <button id="debug" class="quiet" title="Save the page's DOM, a screenshot and the locator ranking to disk">Debug snapshot</button>
   </div>
-  <div class="grow"></div>
-  <div class="modes" id="modes"></div>
-  <select id="clickStyle" title="Click style for new clicks">
-    <option value="locator">Locator</option>
-    <option value="fallback">Locator + point</option>
-    <option value="coords">Point only</option>
-  </select>
-  <button id="undo">Undo</button>
-  <button id="clear">Clear</button>
-  <button id="debug" title="Save DOM, screenshot and locator ranking to disk">Debug snapshot</button>
-  <button id="save" class="primary">Save files</button><span style="width:100%;color:var(--muted)">Record: type directly in the website. Actions: click a field to enter/paste text, clear it, copy values or press keys. Editing a recorded step changes saved code; it does not replay the edit.</span>
+  <div class="bar">
+    <div id="modes" role="group" aria-label="What a click in the website does"></div>
+    <label class="field">New clicks use <select id="clickStyle">
+      <option value="locator">Locator</option>
+      <option value="fallback">Locator, then point</option>
+      <option value="coords">Point only</option>
+    </select></label>
+  </div>
+  <div id="modeHint" class="soft"></div>
 </header>
+<div id="views" role="group" aria-label="View"><button data-view="steps" class="on">Steps</button><button data-view="code">Test and code</button></div>
 <main>
-  <section id="steps"><div class="empty">Waiting for the recorder…</div></section>
-  <section id="code">
-    <div class="opts">
-      <label id="moduleLabel" hidden>Module <select id="module"><option value="">Choose a module</option></select></label>
-      <button id="refreshModules" hidden>Refresh modules</button>
-      <label>Test name <input type="text" id="flowName" size="34"></label>
-      <label>Style <select id="style"><option value="pom">Page Objects + spec</option><option value="flat">Flat spec</option></select></label>
-      <label><input type="checkbox" id="ratio"> coordinates as viewport ratios</label>
-      <span class="grow"></span>
-      <span id="outDir"></span>
+  <section class="pane" id="stepsPane" aria-labelledby="stepsTitle">
+    <div class="bar"><h2 id="stepsTitle">Steps</h2><span class="soft optional" title="Editing a step changes the saved code. It does not repeat the step in the browser.">Edits change the code, not the browser</span><span class="grow"></span><button id="undo">Undo</button><button id="clear">Clear</button></div>
+    <div id="replayBar" hidden><span id="replayText" role="status"></span><div class="bar"><button id="replayStart" class="primary">Replay steps in browser</button><button id="replaySkip">I did this step by hand</button><button id="replayStop">Stop</button></div></div>
+    <div id="steps"><div class="empty">Waiting for the recorder…</div></div>
+  </section>
+  <section class="pane" id="code" aria-label="Test and code">
+    <div id="setup">
+      <div class="line"><label for="flowName">Test name</label><input type="text" id="flowName"></div>
+      <div class="line" id="moduleLabel" hidden><label for="module">Module</label><select id="module"><option value="">Choose a module</option></select><button id="refreshModules">Refresh modules</button></div>
+      <div class="line" id="savedTestsLabel" hidden><label for="savedTests">Saved test</label><select id="savedTests"></select><button id="openSaved">Open</button></div>
+      <details id="output"><summary>Output options</summary>
+        <div class="bar">
+          <label class="field">Style <select id="style"><option value="pom">Page Objects + spec</option><option value="flat">Flat spec</option></select></label>
+          <label class="field"><input type="checkbox" id="ratio"> Save click points as viewport ratios</label>
+          <span id="outDir" class="soft"></span>
+        </div>
+      </details>
     </div>
-    <div class="tabs" id="tabs"></div>
-    <pre id="preview"></pre><textarea id="codeEditor" hidden spellcheck="false" aria-label="Editable generated code" style="flex:1;min-height:220px;padding:14px;font:13px/1.5 Consolas,monospace;background:var(--code-bg);color:var(--code-ink);resize:vertical"></textarea>
-    <div class="opts"><button id="copy">Copy this file</button><button id="editCode">Edit code</button><button id="applyCode" hidden>Apply code edit</button><button id="resetCode">Reset code edits</button><span id="codeEditStatus"></span><button id="runSaved" hidden>Run saved test</button><span id="saveInfo"></span><span id="savedPath"></span></div>
+    <div id="tabs"></div>
+    <pre id="preview" tabindex="0" aria-label="Generated code"></pre>
+    <textarea id="codeEditor" hidden spellcheck="false" aria-label="Editable generated code"></textarea>
+    <div class="bar" id="codeBar"><button id="copy">Copy this file</button><button id="editCode">Edit code</button><button id="applyCode" class="primary" hidden>Apply code edit</button><button id="resetCode">Reset code edits</button><span id="codeEditStatus" class="soft" role="status"></span></div>
+    <details id="aiPanel">
+      <summary>Optional AI assistant</summary>
+      <section aria-label="AI settings">
+        <p>Nothing is sent until you press Send. Keys stay in this computer's recorder process and are never saved in project files. Free access depends on your provider, model and account. Google may use Gemini free-tier content to improve its products, so send only approved or synthetic data.</p>
+        <div class="row">
+          <label><input type="checkbox" id="aiEnabled"> Enable AI</label>
+          <label>Provider <select id="aiProvider"><option value="gemini">Gemini</option><option value="groq">Groq</option><option value="compatible">Custom compatible API</option></select></label>
+          <label>Model <input type="text" id="aiModel" value="gemini-2.5-flash-lite" size="24"></label>
+          <label id="aiBaseLabel" hidden>HTTPS base URL <input type="text" id="aiBase" placeholder="https://your-provider.example/v1" size="32"></label>
+          <label>API key (session only) <input type="password" id="aiKey" size="30" autocomplete="off" placeholder="Or set AI_API_KEY before startup"></label>
+          <label>Output token cap <input type="number" id="aiTokens" min="128" max="2048" value="1024"></label>
+          <label>Session request cap <input type="number" id="aiBudget" min="1" max="100" value="20"></label>
+        </div>
+        <div class="row"><button id="aiConfigure">Save AI settings</button><button id="aiClear">Disable and clear key</button></div>
+        <span id="aiStatus" class="soft" role="status"></span>
+      </section>
+      <section aria-label="AI request">
+        <div class="row">
+          <label>Task <select id="aiTask"><option value="improve">Improve selected script</option><option value="assertions">Suggest assertions</option><option value="failure">Explain failure</option></select></label>
+          <label>Optional request <input type="text" id="aiNote" size="36" maxlength="800" placeholder="What should the assistant focus on?"></label>
+          <button id="aiPreviewButton">Prepare preview (no API call)</button>
+        </div>
+        <p>Read and edit the exact text that will be sent. It holds only the selected file and, for a failure, the recent run output. No page content, screenshots, traces, other files or login state. Secret masking can miss things, so check it yourself.</p>
+        <textarea id="aiPreview" aria-label="AI request preview" maxlength="12000" placeholder="Prepare a preview first, then remove any private data."></textarea>
+        <div class="row"><label><input type="checkbox" id="aiApprove"> I reviewed this text and approve sending it to the selected provider.</label></div>
+        <div class="row"><button id="aiSend" disabled>Send reviewed request</button><span id="aiMessage" role="status"></span></div>
+        <textarea id="aiResult" aria-label="AI suggestion" readonly placeholder="Suggestions appear here. Nothing is applied or run automatically."></textarea>
+        <div class="row"><button id="aiCopy">Copy suggestion</button><button id="aiLoad" disabled>Load proposed code into editor</button></div>
+        <p>Review proposed code, apply it, save it, then run the test yourself.</p>
+      </section>
+    </details>
   </section>
 </main>
-<details id="aiPanel" style="max-height:55vh;overflow:auto;border-top:1px solid var(--line);background:var(--panel)">
-<summary style="cursor:pointer;padding:8px 14px;font-weight:600">Optional AI assistant — free-tier controls</summary>
-<div class="opts">
-<label><input type="checkbox" id="aiEnabled"> Enable AI</label>
-<label>Provider <select id="aiProvider"><option value="gemini">Gemini</option><option value="groq">Groq</option><option value="compatible">Custom compatible API</option></select></label>
-<label>Model <input type="text" id="aiModel" value="gemini-2.5-flash-lite" size="28"></label>
-<label id="aiBaseLabel" hidden>HTTPS base URL <input type="text" id="aiBase" placeholder="https://your-provider.example/v1" size="35"></label>
-<label>API key (session only) <input type="password" id="aiKey" autocomplete="off" placeholder="Or set AI_API_KEY before startup"></label>
-<label>Output token cap <input type="number" id="aiTokens" min="128" max="2048" value="1024"></label>
-<label>Session request cap <input type="number" id="aiBudget" min="1" max="100" value="20"></label>
-<button id="aiConfigure">Save AI settings</button><button id="aiClear">Disable and clear key</button>
-<span id="aiStatus" role="status"></span>
-</div>
-<div class="opts" style="display:block">
-<p style="margin:4px 0">No automatic AI calls, retries or provider fallback. Free access depends on your provider/model/account. Gemini free-tier content may be used to improve Google products. Send only approved or synthetic data. Keys stay in the local server process and are never saved in project files.</p>
-<label>Task <select id="aiTask"><option value="improve">Improve selected script</option><option value="assertions">Suggest assertions</option><option value="failure">Explain failure</option></select></label>
-<label>Optional request <input type="text" id="aiNote" size="55" maxlength="800" placeholder="What should the assistant focus on?"></label>
-<button id="aiPreviewButton">Prepare preview (no API call)</button>
-<p style="margin:6px 0">Review/edit the exact outgoing text below. Only the selected file and, for failure analysis, recent runner text are included. No DOM, screenshots, traces, other files or authentication state are attached. Secret masking is best effort.</p>
-<textarea id="aiPreview" aria-label="AI request preview" maxlength="12000" style="width:100%;min-height:100px;font:12px Consolas,monospace" placeholder="Prepare a preview first; remove any private data before sending."></textarea>
-<label><input type="checkbox" id="aiApprove"> I reviewed this text and approve sending it to the selected provider.</label>
-<button id="aiSend" disabled>Send reviewed request</button><span id="aiMessage" role="status"></span>
-<textarea id="aiResult" aria-label="AI suggestion" readonly style="display:block;width:100%;min-height:120px;margin-top:8px;font:12px Consolas,monospace" placeholder="AI suggestions appear here. Nothing is applied or executed automatically."></textarea>
-<button id="aiCopy">Copy suggestion</button><button id="aiLoad" disabled>Load proposed code into editor</button>
-<span>Review proposed code. Apply it, save with validation, then run explicitly.</span>
-</div></details>
-<pre id="runOutput" hidden style="max-height:220px;overflow:auto;padding:12px;white-space:pre-wrap"></pre>
-<div id="toast"></div>
+<section id="runPanel" aria-labelledby="runTitle" hidden><div class="bar"><h2 id="runTitle" role="status"></h2><span class="grow"></span><button id="runHide">Hide</button></div><pre id="runOutput" tabindex="0"></pre></section>
+<footer>
+  <div id="saveState"><span id="saveInfo"></span><span id="savedPath" class="soft"></span></div>
+  <button id="save" class="primary">Save files</button><button id="runSaved" hidden>Run saved test</button>
+</footer>
+<div id="toast" role="status"></div>
 <script>
 (function () {
-  var MODES = [['record','Record'],['actions','Actions'],['assert','Assert'],['waitfor','Wait for'],['inspect','Inspect'],['hover','Hover'],['scroll','Scroll'],['drag','Drag'],['pause','Pause']];
+  // grouped by what they are for: record, check, move, stop
+  var MODES = [
+    [['record','Record','Use the website normally. Clicks and typing become steps.'],['actions','Actions','Click an element to type or paste text, clear it, copy a value, press keys or choose an option.']],
+    [['assert','Assert','Click an element to add a check on it.'],['waitfor','Wait for','Click an element to wait until it is visible or hidden.'],['inspect','Inspect','Hover to see the chosen locator, click for all candidates. Nothing is recorded.']],
+    [['hover','Hover','Click an element to record hovering over it.'],['scroll','Scroll','Click an element to record scrolling to it.'],['drag','Drag','Click the element to drag, then click where to drop it.']],
+    [['pause','Pause','The website works normally and nothing is recorded.']]
+  ];
   var S = null;
   var currentFile = null;
   var codeDirty = false;
   var aiInitialized=false, aiFile=null, aiRequestedTask=null, aiTruncated=false, aiSettingsDirty=false, aiStatusSeen=null, aiCooldownUntil=0;
   var cardCache = {};
+  var toggled = {}; // steps the user opened or closed; otherwise only the newest is open
+  var runHidden = false;
+  var stoppedAt = null;
   var $ = function (id) { return document.getElementById(id); };
 
   function post(path, body, method) {
@@ -161,7 +290,7 @@
     toast.timer = setTimeout(function () { t.style.display = 'none'; }, ms || 4000);
   }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-  function color(score) { return score >= 75 ? 'green' : score >= 45 ? 'amber' : 'red'; }
+  function color(score) { return score >= 75 ? 'strong' : score >= 45 ? 'fair' : 'weak'; }
 
   function highlight(code) {
     var re = /(\/\/[^\n]*)|('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)|(\/(?![\/*])(?:\\.|[^\/\\\n])+\/[gimsuy]*)|\b(import|from|export|class|readonly|constructor|private|async|await|const|let|return|new|type|test|expect|if|else|try|catch)\b|\b(\d+(?:\.\d+)?)\b/g;
@@ -195,79 +324,132 @@
   }
 
   function stepCard(s, i) {
-    var card = document.createElement('div');
+    var card = document.createElement('li');
     card.className = 'card';
-    card.draggable = i > 0;
     card.dataset.id = s.id;
-    var h = '<div class="top"><span class="num">' + (i + 1) + '</span><span class="kind">' + esc(s.kind) + '</span>' +
-      '<span class="title" title="' + esc(describe(s)) + '">' + esc(describe(s)) + '</span>' +
-      (i > 0 ? '<button class="del" data-act="delete" title="Delete step">✕</button>' : '') + '</div>';
-    if (s.target) {
-      h += '<div class="loc"><span class="score ' + color(s.target.score) + '">' + s.target.score + '</span><code>' +
-        esc(s.target.kind === 'coords' ? 'coordinate click (no unique locator)' : s.target.code) + '</code></div>';
-    }
+    card.dataset.score = s.target ? s.target.score : '';
+    var h = '<div class="top"><span class="num"' + (i > 0 ? ' draggable="true" title="Drag to move this step"' : '') + '>' + (i + 1) + '</span>' +
+      '<button class="title" data-act="toggle" aria-expanded="false">' + esc(describe(s)) + '</button>' +
+      (s.target ? '<span class="score ' + color(s.target.score) + '" title="Locator strength, out of 100">' + s.target.score + '</span>' : '') +
+      (i > 0 ? '<button class="del" data-act="delete" title="Delete step" aria-label="Delete step ' + (i + 1) + '">✕</button>' : '') + '</div><div class="under">';
+    if (s.target) h += '<code class="loc">' + esc(s.target.kind === 'coords' ? 'Clicks a point on the page (no unique locator)' : s.target.code) + '</code>';
     (s.warnings || []).forEach(function (w) { h += '<div class="warn">' + esc(w) + '</div>'; });
+    var checks = s.suggestions || [];
+    var on = checks.filter(function (g) { return g.accepted; }).length;
+    if (checks.length) h += '<div class="sum">' + checks.length + ' suggested check' + (checks.length > 1 ? 's' : '') + ', ' + (on || 'none') + ' on</div>';
+    if (s.comment) h += '<div class="sum">Note: ' + esc(s.comment) + '</div>';
+    h += '<div class="body" hidden>';
     var row = [];
-    if (s.target && s.kind !== 'assert' && s.kind !== 'waitVisible' && s.kind !== 'waitHidden') {
-      row.push('<label><input type="checkbox" data-act="pre"' + (s.preAssert ? ' checked' : '') + '> pre-assertion</label>');
-    }
-    if (s.coords) {
-      row.push('<label>click <select data-act="style">' + ['locator', 'fallback', 'coords'].map(function (v) {
-        return '<option value="' + v + '"' + (s.clickStyle === v ? ' selected' : '') + '>' + { locator: 'locator', fallback: 'locator + point', coords: 'point only' }[v] + '</option>';
-      }).join('') + '</select></label>');
-    }
-    if (s.alternatives && s.alternatives.length) {
-      row.push('<label>use <select data-act="alt"><option value="">alternative locator…</option>' + s.alternatives.map(function (a, k) {
-        return '<option value="' + k + '">[' + a.score + '] ' + esc(a.code.replace(/^page\./, '')) + '</option>';
-      }).join('') + '</select></label>');
-    }
     if (s.kind === 'fill') {
+      if (!s.secret) h += '<label class="wide">Text <textarea data-act="value" aria-label="Recorded text" rows="2">' + esc(s.value || '') + '</textarea></label>';
+      else h += '<label class="wide">Replace secret <input type="password" data-act="value" autocomplete="new-password" placeholder="Enter a replacement secret"></label><span class="settle">Never saved. The test reads it from a TEST_* environment variable.</span>';
       row.push('<label>Entry method <select data-act="inputMode">' + [['fill','Replace / paste'],['type','Type characters'],['append','Append']].map(function (m) { return '<option value="'+m[0]+'"'+((s.inputMode||'fill')===m[0]?' selected':'')+'>'+m[1]+'</option>'; }).join('') + '</select></label>');
       row.push('<label>Typing delay (ms) <input type="number" min="0" max="1000" data-act="typingDelay" value="' + (s.typingDelay || 0) + '"></label>');
-      if (!s.secret) row.push('<label style="width:100%">Text <textarea data-act="value" aria-label="Recorded text" style="width:100%;min-height:52px">' + esc(s.value || '') + '</textarea></label>');
-      else row.push('<label>Replace secret <input type="password" data-act="value" autocomplete="new-password" placeholder="Enter a replacement secret"></label><span>Saved files use a TEST_* environment variable.</span>');
     }
-    if (s.target && s.target.code) row.push('<button data-act="copyLocator">Copy locator</button>');
-    if (i > 0) row.push('<button data-act="duplicate">Duplicate step</button>');
+    if (s.coords) {
+      row.push('<label>Click by <select data-act="style">' + ['locator', 'fallback', 'coords'].map(function (v) {
+        return '<option value="' + v + '"' + (s.clickStyle === v ? ' selected' : '') + '>' + { locator: 'locator', fallback: 'locator, then point', coords: 'point only' }[v] + '</option>';
+      }).join('') + '</select></label>');
+    }
     if (s.dialog) {
-      row.push('<label>dialog "' + esc(s.dialog.message.slice(0, 30)) + '" <select data-act="dialog"><option value="accept"' + (s.dialog.action === 'accept' ? ' selected' : '') + '>accept</option><option value="dismiss"' + (s.dialog.action === 'dismiss' ? ' selected' : '') + '>dismiss</option></select></label>');
+      row.push('<label>Dialog "' + esc(s.dialog.message.slice(0, 30)) + '" <select data-act="dialog"><option value="accept"' + (s.dialog.action === 'accept' ? ' selected' : '') + '>accept</option><option value="dismiss"' + (s.dialog.action === 'dismiss' ? ' selected' : '') + '>dismiss</option></select></label>');
     }
-    if (s.settleMs !== undefined && s.kind !== 'fill') row.push('<span class="settle">settled in ' + (s.settleMs / 1000).toFixed(2) + ' s' + (s.settleTimedOut ? ' (timeout)' : '') + '</span>');
+    if (s.target && s.kind !== 'assert' && s.kind !== 'waitVisible' && s.kind !== 'waitHidden') {
+      row.push('<label title="Pre-assertion"><input type="checkbox" data-act="pre"' + (s.preAssert ? ' checked' : '') + '> Check the element is ready first</label>');
+    }
     if (row.length) h += '<div class="row">' + row.join('') + '</div>';
-    if (s.suggestions && s.suggestions.length) {
-      h += '<div class="sugs"><div class="h">Suggested checks</div>' + s.suggestions.map(function (g) {
+    if (s.alternatives && s.alternatives.length) {
+      h += '<label class="wide">Other locators <select data-act="alt"><option value="">Keep the current one</option>' + s.alternatives.map(function (a, k) {
+        return '<option value="' + k + '">' + a.score + '  ' + esc(a.code.replace(/^page\./, '')) + '</option>';
+      }).join('') + '</select></label>';
+    }
+    if (checks.length) {
+      h += '<div class="sugs"><div class="h">Suggested checks</div>' + checks.map(function (g) {
         var code = g.assertion.target ? g.assertion.target.code : 'page';
         return '<label class="sug"><input type="checkbox" data-act="sug" data-sid="' + esc(g.id) + '"' + (g.accepted ? ' checked' : '') + '><span>' + esc(g.label) +
-          '<code>' + esc(g.assertion.type + ' → ' + code) + '</code></span></label>';
+          '<code>' + esc(g.assertion.type + ' on ' + code) + '</code></span></label>';
       }).join('') + '</div>';
     }
-    h += '<input type="text" class="note" data-act="note" placeholder="note for this step (becomes a comment)" value="' + esc(s.comment || '') + '">';
-    card.innerHTML = h;
+    h += '<label class="wide">Note <input type="text" class="note" data-act="note" placeholder="Becomes a comment in the code" value="' + esc(s.comment || '') + '"></label>';
+    var last = [];
+    if (s.target && s.target.code) last.push('<button data-act="copyLocator">Copy locator</button>');
+    if (i > 0) last.push('<button data-act="duplicate">Duplicate step</button>');
+    if (s.settleMs !== undefined && s.kind !== 'fill') last.push('<span class="settle">Page settled in ' + (s.settleMs / 1000).toFixed(2) + ' s' + (s.settleTimedOut ? ' (timed out)' : '') + '</span>');
+    if (last.length) h += '<div class="row">' + last.join('') + '</div>';
+    card.innerHTML = h + '</div></div>';
     return card;
+  }
+  function setOpen(card, open) {
+    card.classList.toggle('open', open);
+    card.querySelector('.body').hidden = !open;
+    card.querySelector('.title').setAttribute('aria-expanded', String(open));
   }
 
   function renderSteps() {
     if (dragId) return; // keep the dragged DOM node alive during incoming state updates
     var box = $('steps');
-    var focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.closest('.card') : null;
-    var html = [];
-    if (S.lastError) html.push('<div class="err">Last action could not be recorded: ' + esc(S.lastError) + '</div>');
-    if (!S.steps.length) { box.innerHTML = html.join('') + '<div class="empty">No steps yet. Use the page in the other window.</div>'; return; }
-    var frag = document.createDocumentFragment();
-    if (S.lastError) { var e = document.createElement('div'); e.className = 'err'; e.textContent = 'Last action could not be recorded: ' + S.lastError; frag.appendChild(e); }
+    $('stepsTitle').textContent = S.steps.length ? 'Steps (' + S.steps.length + ')' : 'Steps';
+    var error = S.lastError ? '<div class="err">The last action could not be recorded: ' + esc(S.lastError) + '</div>' : '';
+    if (!S.steps.length) { box.innerHTML = error + '<div class="empty">No steps yet. Use the website in the other window.</div>'; return; }
+    var track = $('track');
+    if (!track) {
+      box.innerHTML = '<div id="stepError"></div><ol id="track"><li id="head"></li></ol>';
+      track = $('track');
+      track.insertAdjacentHTML('afterbegin', '<svg id="trace" aria-hidden="true"></svg>');
+      traceSize.disconnect();
+      traceSize.observe(track);
+    }
+    var top = box.scrollTop;
+    var atBottom = top + box.clientHeight >= box.scrollHeight - 30;
+    $('stepError').innerHTML = error;
+    // A card whose text is being edited stays in the page untouched, or the edit would be lost.
+    var active = box.contains(document.activeElement) ? document.activeElement : null;
+    var activeCard = active && active.closest('.card');
+    var editing = activeCard && active.matches('textarea, input:not([type=checkbox])') && S.steps.some(function (s) { return s.id === activeCard.dataset.id; }) ? activeCard : null;
+    var head = $('head');
+    Array.prototype.forEach.call(track.querySelectorAll('.card'), function (c) { if (c !== editing) c.remove(); });
+    var before = editing || head;
     S.steps.forEach(function (s, i) {
-      var key = JSON.stringify(s) + i;
-      if (focused && focused.dataset.id === s.id) { frag.appendChild(focused); return; }
-      var cached = cardCache[s.id];
-      var card = cached && cached.key === key ? cached.el : stepCard(s, i);
-      cardCache[s.id] = { key: key, el: card };
-      frag.appendChild(card);
+      var card = editing;
+      if (!editing || editing.dataset.id !== s.id) {
+        var key = JSON.stringify(s) + i;
+        var cached = cardCache[s.id];
+        card = cached && cached.key === key ? cached.el : stepCard(s, i);
+        cardCache[s.id] = { key: key, el: card };
+        track.insertBefore(card, before);
+      } else before = head;
+      setOpen(card, toggled[s.id] !== undefined ? toggled[s.id] : card === editing || i === S.steps.length - 1);
     });
-    var atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
-    box.innerHTML = '';
-    box.appendChild(frag);
-    if (atBottom) box.scrollTop = box.scrollHeight;
+    var replaying = S.framework && S.framework.replay && S.framework.replay.status === 'running';
+    head.textContent = replaying ? 'Replaying the saved steps.' : S.mode === 'pause' ? 'Paused. Nothing is being recorded.' : 'Your next action appears here.';
+    if (activeCard && !editing && active.dataset.act) {
+      var again = Array.prototype.filter.call(track.querySelectorAll('[data-act="' + active.dataset.act + '"]'), function (e) {
+        return e.closest('.card').dataset.id === activeCard.dataset.id && e.dataset.sid === active.dataset.sid;
+      })[0];
+      if (again) again.focus({ preventScroll: true });
+    }
+    box.scrollTop = atBottom ? box.scrollHeight : top;
+    drawTrace();
   }
+
+  // The trace: the further a point swings out from the left, the weaker that step's locator.
+  // The grid lines mark 100, 75, 45 and 0.
+  function traceX(score) { return 12 + (100 - score) * 0.4; }
+  function drawTrace() {
+    var svg = $('trace');
+    if (!svg) return;
+    var points = Array.prototype.map.call(document.querySelectorAll('#track > .card'), function (c) {
+      return { x: c.dataset.score === '' ? traceX(100) : traceX(Number(c.dataset.score)), y: c.offsetTop + 19, cls: c.dataset.score === '' ? 'none' : color(Number(c.dataset.score)) };
+    });
+    points.push({ x: traceX(100), y: $('head').offsetTop + 20, cls: S.mode === 'pause' ? 'none' : 'live on' });
+    svg.setAttribute('height', $('track').offsetHeight);
+    svg.innerHTML = '<path d="' + points.map(function (p, i) {
+      if (!i) return 'M' + p.x + ' ' + p.y;
+      var q = points[i - 1], mid = (q.y + p.y) / 2;
+      return 'C' + q.x + ' ' + mid + ' ' + p.x + ' ' + mid + ' ' + p.x + ' ' + p.y;
+    }).join('') + '"/>' + points.map(function (p) { return '<circle class="' + p.cls + '" cx="' + p.x + '" cy="' + p.y + '" r="6"/>'; }).join('');
+  }
+  var traceSize = new ResizeObserver(drawTrace);
 
   function renderFiles() {
     var tabs = $('tabs');
@@ -276,8 +458,10 @@
     tabs.innerHTML = '';
     files.forEach(function (f) {
       var b = document.createElement('button');
-      b.className = 'tab' + (f.path === currentFile ? ' on' : '');
-      b.textContent = f.path;
+      b.className = 'tab' + (f.path === currentFile ? ' on' : '') + ((S.editedFiles || []).indexOf(f.path) >= 0 ? ' edited' : '');
+      b.setAttribute('aria-pressed', String(f.path === currentFile));
+      var slash = f.path.lastIndexOf('/') + 1;
+      b.innerHTML = '<span class="dir">' + esc(f.path.slice(0, slash)) + '</span>' + esc(f.path.slice(slash));
       b.onclick = function () { if(codeDirty) return toast('Apply the code edit before switching files.'); currentFile = f.path; renderFiles(); };
       tabs.appendChild(b);
     });
@@ -288,9 +472,15 @@
     pre.scrollTop = top;
     var editor=$('codeEditor');
     if (!codeDirty && document.activeElement !== editor) { editor.value=file?file.content:'';editor.dataset.path=currentFile||''; }
-    $('codeEditStatus').textContent=codeDirty?'Unapplied code edit':(S.editedFiles||[]).length?'Manual code edits active; step changes do not replace those files.':'';
+    codeEditStatus();
     $('editCode').disabled=!file || !/\.(ts|json)$/.test(file.path);
 
+  }
+
+  function codeEditStatus(text) {
+    var edited = (S.editedFiles || []).length;
+    $('codeEditStatus').textContent = text || (codeDirty ? 'Unapplied code edit' : edited ? 'Manual code edits active; step changes do not replace those files.' : '');
+    $('resetCode').disabled = !codeDirty && !edited;
   }
 
   function renderAi() {
@@ -302,15 +492,40 @@
       $('aiEnabled').checked=ai.enabled;$('aiProvider').value=ai.provider;$('aiModel').value=ai.model;$('aiBase').value=ai.baseUrl;
       $('aiTokens').value=ai.maxOutputTokens;$('aiBudget').value=ai.maxRequests;$('aiBaseLabel').hidden=ai.provider!=='compatible';aiInitialized=true;
     }
-    $('aiStatus').textContent=ai.provider+' / '+(ai.model||'choose a model')+' | '+(aiSettingsDirty?'Unsaved settings — click Save AI settings. ': '')+(ai.busy?'Request in progress':ai.enabled&&ai.hasKey?'Configured (provider contacted only on Send)':'AI disabled or key missing')+' | requests '+ai.requestsUsed+'/'+ai.maxRequests+(cooldown?' | cooldown '+cooldown+'s':'');
+    $('aiStatus').textContent=ai.provider+', '+(ai.model||'choose a model')+'. '+(aiSettingsDirty?'Unsaved settings: click Save AI settings. ': '')+(ai.busy?'Request in progress':ai.enabled&&ai.hasKey?'Configured (provider contacted only on Send)':'AI disabled or key missing')+'. Requests used: '+ai.requestsUsed+' of '+ai.maxRequests+(cooldown?'. Try again in '+cooldown+' s':'');
     $('aiSend').disabled=!aiRequestedTask||aiSettingsDirty||!ai.enabled||!ai.hasKey||ai.busy||!$('aiApprove').checked||!$('aiPreview').value.trim();
     $('aiConfigure').disabled=ai.busy;$('aiClear').disabled=ai.busy;$('aiPreviewButton').disabled=ai.busy;$('aiTask').disabled=ai.busy;
+  }
+  function renderReplay(fw) {
+    var r = fw.replay;
+    $('replayBar').hidden = !r;
+    if (!r) return;
+    var stopped = r.status === 'stopped';
+    $('replayText').textContent = {
+      ready: 'Opened for editing; recording is paused. To add steps, replay the saved ones first. This performs every action again in a clean browser.',
+      running: 'Replaying step ' + Math.min(r.done + 1, r.total) + ' of ' + r.total + '…',
+      stopped: 'Replay stopped. ' + (r.message || ''),
+      done: 'Replay finished. Recording is on: new actions are added at the end.'
+    }[r.status];
+    $('replayStart').hidden = r.status === 'running' || r.status === 'done';
+    $('replayStart').textContent = stopped ? 'Continue replay' : 'Replay steps in browser';
+    $('replaySkip').hidden = !stopped;
+    $('replayStop').hidden = r.status !== 'running';
+    // open the step the replay is waiting for, once per stop
+    var at = stopped && /^(?:Stopped before step|Step) (\d+)/.exec(r.message || '');
+    var step = at && S.steps[at[1] - 1];
+    if (!step) stoppedAt = null;
+    else if (stoppedAt !== step.id) {
+      stoppedAt = step.id;
+      toggled[step.id] = true;
+      renderSteps();
+      Array.prototype.forEach.call(document.querySelectorAll('.card'), function (c) { if (c.dataset.id === step.id) c.scrollIntoView({ block: 'nearest' }); });
+    }
   }
   function render() {
     renderAi();
     var fw = S.framework;
     $('moduleLabel').hidden = !fw;
-    $('refreshModules').hidden = !fw;
     $('runSaved').hidden = !fw;
     if (fw) {
       var moduleSelect = $('module');
@@ -318,35 +533,57 @@
         return '<option value="' + esc(name) + '">' + esc(name.replace(/-/g, ' ')) + '</option>';
       }).join('');
       moduleSelect.value = fw.module;
+      var saved = $('savedTests');
+      var chosen = saved.value;
+      $('savedTestsLabel').hidden = !fw.recordings.length;
+      if (document.activeElement !== saved) {
+        saved.innerHTML = fw.recordings.map(function (r) { return '<option value="' + esc(r.name) + '">' + esc(r.title) + ' (' + r.steps + ' steps)</option>'; }).join('');
+        if (fw.recordings.some(function (r) { return r.name === chosen; })) saved.value = chosen;
+      }
+      renderReplay(fw);
       $('runSaved').disabled = !fw.savedFile || fw.run.running;
       $('runSaved').title = fw.savedFile || 'Save a test first';
-      $('savedPath').textContent = fw.savedFile || '';
-      $('runOutput').hidden = !fw.run.running && !fw.run.output;
-      $('runOutput').textContent = (fw.run.running ? 'Running saved test...\n' : fw.run.code === null ? '' : 'Runner exit code: ' + fw.run.code + '\n') + fw.run.output;
+      $('savedPath').textContent = $('savedPath').title = fw.savedFile || '';
+      $('runPanel').hidden = runHidden || (!fw.run.running && !fw.run.output);
+      $('runTitle').textContent = fw.run.running ? 'Running the saved test' : fw.run.code === 0 ? 'Test passed' : 'Test failed';
+      $('runTitle').className = fw.run.running ? '' : fw.run.code === 0 ? 'pass' : 'fail';
+      $('runOutput').textContent = (fw.run.running || fw.run.code === null ? '' : 'Runner exit code: ' + fw.run.code + '\n') + fw.run.output.replace(/\x1b\[[0-9;]*m/g, ''); // terminal colours
     }
-    $('status').textContent = S.status;
-    $('status').className = 'pill ' + S.status;
-    $('url').textContent = S.url || '–';
+    var replaying = fw && fw.replay && fw.replay.status === 'running';
+    $('status').textContent = replaying ? 'Replaying' : { recording: 'Recording', paused: 'Paused', busy: 'Capturing' }[S.status];
+    $('status').className = replaying ? 'busy' : S.status;
+    $('url').textContent = S.url || 'No page open';
     $('url').title = S.url || '';
-    $('pageObject').textContent = S.pageObject || '–';
+    $('pageObject').textContent = S.pageObject || 'none yet';
     $('settle').textContent = S.settle ? (S.settle.ms / 1000).toFixed(2) + ' s' + (S.settle.timedOut ? ' (timeout)' : '') : '–';
-    $('outDir').textContent = 'saves to ' + S.outDir;
+    $('outDir').textContent = 'Saves to ' + S.outDir;
     $('clickStyle').value = S.clickStyle || 'locator';
     if (document.activeElement !== $('flowName')) $('flowName').value = S.options.flowName;
     $('style').value = S.options.style;
     $('ratio').checked = !!S.options.coordsAsRatio;
     var modes = $('modes');
     if (!modes.children.length) {
-      MODES.forEach(function (m) {
-        var b = document.createElement('button');
-        b.textContent = m[1];
-        b.dataset.mode = m[0];
-        b.onclick = function () { post('/api/mode', { mode: m[0] }); };
-        modes.appendChild(b);
+      MODES.forEach(function (group) {
+        var g = document.createElement('div');
+        g.className = 'group';
+        group.forEach(function (m) {
+          var b = document.createElement('button');
+          b.textContent = m[1];
+          b.title = m[2];
+          b.dataset.mode = m[0];
+          b.onclick = function () { post('/api/mode', { mode: m[0] }).then(function (r) { if (r.error) toast(r.error); }); };
+          g.appendChild(b);
+        });
+        modes.appendChild(g);
       });
     }
-    Array.prototype.forEach.call(modes.children, function (b) { b.classList.toggle('on', b.dataset.mode === S.mode); });
-    if (S.lastSave) $('saveInfo').textContent = 'Last saved ' + new Date(S.lastSave.at).toLocaleTimeString();
+    Array.prototype.forEach.call(modes.querySelectorAll('button'), function (b) {
+      var on = b.dataset.mode === S.mode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+      if (on) $('modeHint').textContent = b.title;
+    });
+    $('saveInfo').textContent = fw && !fw.module ? 'Choose a module before saving.' : S.lastSave ? 'Last saved ' + new Date(S.lastSave.at).toLocaleTimeString() : 'Not saved yet.';
     renderSteps();
     renderFiles();
   }
@@ -368,6 +605,7 @@
   });
   $('steps').addEventListener('click', function (e) {
     var act = e.target.dataset.act;
+    if (act === 'toggle') { var c = e.target.closest('.card'); toggled[c.dataset.id] = !c.classList.contains('open'); setOpen(c, toggled[c.dataset.id]); return; }
     if (act === 'duplicate') { var duplicateCard=e.target.closest('.card');post('/api/step/'+duplicateCard.dataset.id+'/duplicate');return; }
     if (act === 'copyLocator') { var locatorCard=e.target.closest('.card');var step=S.steps.find(function(s){return s.id===locatorCard.dataset.id;});navigator.clipboard.writeText(step.target.code).then(function(){toast('Locator copied');},function(){toast('Clipboard unavailable: select and copy the locator text.');});return; }
     if (act !== 'delete') return;
@@ -382,6 +620,7 @@
     dragId = card.dataset.id;
     card.classList.add('dragging');
     e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setDragImage(card, 10, 10); // only the number is draggable, so text in a step can be selected
     e.dataTransfer.setData('text/plain', dragId);
   });
   $('steps').addEventListener('dragover', function (e) {
@@ -407,14 +646,50 @@
   // ---- header and options
   $('module').onchange = function () { post('/api/module', { module: this.value }).then(function (r) { if(r.error) toast(r.error); }); };
   $('refreshModules').onclick = function () { post('/api/modules').then(function (r) { if(r.error) return toast(r.error); S=r; render(); }); };
-  $('runSaved').onclick = function () { post('/api/run').then(function (r) { if(r.error) toast(r.error); }); };
+  $('runHide').onclick = function () { runHidden = true; $('runPanel').hidden = true; };
+  // narrow windows show one pane: the one chosen, or the one last used while both were visible
+  function showView(name) {
+    document.body.dataset.view = name;
+    Array.prototype.forEach.call(document.querySelectorAll('#views button'), function (b) {
+      b.classList.toggle('on', b.dataset.view === name);
+      b.setAttribute('aria-pressed', String(b.dataset.view === name));
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('#views button'), function (b) { b.onclick = function () { showView(b.dataset.view); }; });
+  $('stepsPane').addEventListener('focusin', function () { showView('steps'); });
+  $('code').addEventListener('focusin', function () { showView('code'); });
+  showView('steps');
+  $('runSaved').onclick = function () { runHidden = false; post('/api/run').then(function (r) { if(r.error) toast(r.error); }); };
+  $('openSaved').onclick = function () {
+    var name = $('savedTests').value;
+    if (!name) return;
+    if (S.steps.length > 1 && !confirm('Open this saved test? Steps and code edits you have not saved are discarded.')) return;
+    codeDirty = false; showEditor(false);
+    post('/api/recordings/open', { name: name }).then(function (r) {
+      if (r.error) return toast(r.error);
+      S = r; render();
+      var edited = r.framework.opened.editedFiles;
+      if (edited.length) toast('Edited by hand since the last save:\n' + edited.join('\n') + '\nSaving here will ask before replacing them.', 9000);
+    });
+  };
+  function replay(action) { post('/api/replay', { action: action }).then(function (r) { if (r.error) toast(r.error); }); }
+  $('replayStart').onclick = function () { replay('start'); };
+  $('replaySkip').onclick = function () { replay('skip'); };
+  $('replayStop').onclick = function () { replay('stop'); };
   $('undo').onclick = function () { post('/api/undo'); };
   $('clear').onclick = function () { if (confirm('Remove all recorded steps (the first page load is kept)?')) post('/api/clear'); };
   $('clickStyle').onchange = function () { post('/api/click-style', { style: this.value }); };
   $('save').onclick = function () {
     (codeDirty ? applyCodeEdit() : Promise.resolve()).then(function () { return post('/api/options', { flowName: $('flowName').value, style: $('style').value, coordsAsRatio: $('ratio').checked }); }).then(function (r) { if (r.error) throw new Error(r.error); return post('/api/save'); }).then(function (r) {
+      if (r.editedFiles && confirm('You edited these files by hand:\n\n' + r.editedFiles.join('\n') + '\n\nReplace them with the recorder\'s version? A backup is kept in .tmp/recording-backups.')) return post('/api/save', { replaceEdited: true });
+      return r;
+    }).then(function (r) {
       if (!r.entries) return toast('Save failed: ' + (r.error || 'unknown error'));
-      toast('Saved\n' + r.entries.map(function (e) { return e.status.padEnd(20) + ' ' + e.file; }).join('\n'), 7000);
+      var where = r.state.outDir;
+      toast('Saved ' + r.entries.length + ' files\n' + r.entries.map(function (e) {
+        var name = e.file.indexOf(where) === 0 ? e.file.slice(where.length + 1) : e.file;
+        return name + { written: '', unchanged: ' (unchanged)', kept: ' (kept your file)', overwritten: ' (updated)', 'generated-alongside': ' (your file differs: compare and merge)' }[e.status];
+      }).join('\n'), 7000);
     }).catch(function (e) { toast('Save failed: ' + e.message); });
   };
   $('debug').onclick = function () {
@@ -429,11 +704,14 @@
       codeDirty=false;S=r;render();
     });
   }
-  $('codeEditor').oninput=function(){codeDirty=true;$('codeEditStatus').textContent='Unapplied code edit';};
+  function showEditor(open) {
+    $('codeEditor').hidden=!open;$('preview').hidden=open;$('applyCode').hidden=!open;
+    $('editCode').textContent=open?'Preview code':'Edit code';
+  }
+  $('codeEditor').oninput=function(){codeDirty=true;codeEditStatus();};
   $('editCode').onclick=function(){
     if(codeDirty) return toast('Apply the code edit before closing the editor.');
-    var opening=$('codeEditor').hidden;$('codeEditor').hidden=!opening;$('preview').hidden=opening;$('applyCode').hidden=!opening;
-    $('editCode').textContent=opening?'Preview code':'Edit code';if(opening)$('codeEditor').focus();
+    var opening=$('codeEditor').hidden;showEditor(opening);if(opening)$('codeEditor').focus();
   };
   $('applyCode').onclick=function(){applyCodeEdit().then(function(){toast('Code edit applied. Saving validates TypeScript and imports.');}).catch(function(e){toast(e.message);});};
   $('resetCode').onclick=function(){codeDirty=false;post('/api/code/reset').then(function(r){S=r;render();toast('Generated code restored.');});};
@@ -485,14 +763,14 @@
     if(codeDirty)return toast('Apply or copy your current unapplied code edit first.');
     var text=$('aiResult').value.trim();
     var fenced=text.match(/^```(?:typescript|ts|javascript|js|json)?\s*\n([\s\S]*?)\n```$/i);if(fenced)text=fenced[1];
-    $('codeEditor').hidden=false;$('preview').hidden=true;$('applyCode').hidden=false;$('editCode').textContent='Preview code';
-    $('codeEditor').dataset.path=currentFile;$('codeEditor').value=text;codeDirty=true;$('codeEditStatus').textContent='Unapplied AI proposal — review before saving';$('codeEditor').focus();
+    showEditor(true);
+    $('codeEditor').dataset.path=currentFile;$('codeEditor').value=text;codeDirty=true;codeEditStatus('Unapplied AI proposal. Review it before saving.');$('codeEditor').focus();
   };
   // ---- live state
   function connect() {
     var es = new EventSource('/events');
     es.addEventListener('state', function (e) { S = JSON.parse(e.data); render(); });
-    es.onerror = function () { $('status').textContent = 'disconnected'; $('status').className = 'pill paused'; };
+    es.onerror = function () { $('status').textContent = 'Recorder disconnected'; $('status').className = 'paused'; };
   }
   connect();
   setInterval(renderAi,1000);

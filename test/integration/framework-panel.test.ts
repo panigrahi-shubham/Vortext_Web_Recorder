@@ -35,7 +35,16 @@ it('panel API refreshes modules, names/previews/saves a test and runs the saved 
     assert.ok(saved.entries.length);
     const file=saved.state.framework.savedFile;
     assert.ok(fs.existsSync(file));
-    assert.equal((await post('/api/save')).status,500);
+    // Saving again updates the same test; a hand-edited file needs an explicit confirmation.
+    assert.equal((await post('/api/save')).status,200);
+    assert.equal(panel.state().framework!.opened!.name,'panel-verification');
+    fs.appendFileSync(file,'// my own change\n');
+    const refused=await post('/api/save');
+    assert.equal(refused.status,409);
+    assert.deepEqual((await refused.json() as any).editedFiles,['specs/panel-verification.spec.ts']);
+    assert.match(fs.readFileSync(file,'utf8'),/my own change/);
+    assert.equal((await post('/api/save',{replaceEdited:true})).status,200);
+    assert.doesNotMatch(fs.readFileSync(file,'utf8'),/my own change/);
     // Editing a saved script is supported. This isolated runner check needs no application or browser.
     fs.writeFileSync(file,"import {test,expect} from '@playwright/test';test('panel runner verification',()=>expect(true).toBe(true));");
     assert.equal((await post('/api/run')).status,202);

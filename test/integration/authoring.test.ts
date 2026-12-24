@@ -80,7 +80,8 @@ it('authors text, sequential typing, append, copy/paste, keys and selections; re
     await session.idle();
     panel=await startPanel(session,{frameworkRoot:root,module:'verification',port:0,cwd:root,outDir:path.join(root,'tests'),overwrite:false,gen:{flowName:'Editable text',viewport:{width:1400,height:1000},style:'pom',keepSecrets:false}});
     const panelContext=await session.browser.newContext();const pp=await panelContext.newPage();await pp.goto(panel.url);
-    const firstText=pp.locator('textarea[data-act="value"]').first();await firstText.waitFor();
+    const firstText=pp.locator('textarea[data-act="value"]').first();
+    await pp.locator('.card',{has:pp.locator('textarea[data-act="value"]')}).first().locator('.title').click();await firstText.waitFor();
     await firstText.fill('Edited in panel');await firstText.press('Tab');
     await pp.waitForFunction(()=>document.getElementById('preview')!.textContent!.length>0);
     await session.idle();assert.equal(session.steps.find(s=>s.kind==='fill')!.value,'Edited in panel');
