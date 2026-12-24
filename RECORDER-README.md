@@ -128,9 +128,12 @@ The click-style selector sets how new clicks are written: **Locator**, **Locator
 
 ## 4. Side panel
 
-Left: step cards with score badge, warnings, pre-assertion toggle, click style, **alternative locator
-picker**, suggested checks, dialog accept/dismiss, a note field (becomes a code comment), delete, and
-drag-to-reorder. Right: live code for every file, Copy, Save, test name, POM or flat style.
+Left: one row per step with its locator and score. The line beside the rows swings to the right where a
+locator is weak. The newest step is open; click a step to open it: pre-assertion ("Check the element is
+ready first"), click style, **other locators**, suggested checks, dialog accept/dismiss and a note (becomes a
+code comment). Drag a step by its number to reorder. Right: test name, live code for every file, Copy, and
+under **Output options** the POM or flat style. **Save files** and **Run saved test** are always at the bottom.
+In a window narrower than 900 px the two sides are shown one at a time.
 
 ---
 

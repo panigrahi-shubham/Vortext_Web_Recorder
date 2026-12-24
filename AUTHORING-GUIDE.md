@@ -45,6 +45,8 @@ Checkboxes and radios expose **Check / enable**. Checkboxes also expose **Unchec
 
 ## Edit recorded steps
 
+The panel lists one row per step. The newest step is open; click any other step to open its controls. The line beside the steps swings to the right where a locator is weak, and the number on the right is its strength out of 100.
+
 Each text step has editable text, entry method and typing delay. Secret steps have a replacement password input instead of displaying their current value.
 
 **Duplicate step** inserts a copy after the selected step. **Copy locator** copies the locator string. Drag the step number handle to reorder, or delete a step.
