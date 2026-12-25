@@ -10,8 +10,10 @@ import { formatSaveReport, saveFiles, type SaveEntry } from '../codegen/save';
 import { recordingFile } from '../commands/recording';
 import type { Mode, RecorderSession, ReplayState, StepPatch } from '../recorder/session';
 import type { GeneratedFile, GenerateOptions } from '../types';
+import { Guesser, type Guess } from '../recorder/guess';
+import { learn, type Model } from '../suggest/next-step';
 import { discoverModules, moduleDirectory } from '../framework/modules';
-import { EditedFilesError, frameworkPreview, listRecordings, openRecording, recordingDestination, saveRecording, updateRecording, type SavedRecording } from '../framework/saving';
+import { EditedFilesError, flowsInFolder, frameworkPreview, hostOf, listRecordings, openRecording, recordingDestination, savedFlows, saveRecording, updateRecording, type SavedRecording } from '../framework/saving';
 import { runTests } from '../framework/runner';
 import { AiAssistant, AiError, buildPreview, type AiTask, type Provider, type AiStatus } from '../ai/assistant';
 
@@ -57,6 +59,7 @@ export interface PanelState {
   outDir: string;
   lastSave: { at: number; report: string } | null;
   clickStyle: string;
+  guessing: { on: boolean; guesses: Guess[] };
 }
 
 const PUBLIC = path.join(__dirname, 'public', 'index.html');
@@ -78,6 +81,20 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     try { recordings = opts.frameworkRoot && selectedModule ? listRecordings(opts.frameworkRoot, selectedModule) : []; } catch { recordings = []; }
   };
   refreshRecordings();
+  // Saved tests are read again only when they may have changed.
+  let learned: { key: string; model: Model } | null = null;
+  const forget = () => { learned = null; };
+  const model = (): Model => {
+    const host = hostOf(session.steps[0]?.page.url) ?? '';
+    const key = `${selectedModule} ${host}`;
+    if (learned?.key !== key) {
+      let flows: Parameters<typeof learn>[0] = [];
+      try { flows = opts.frameworkRoot ? savedFlows(opts.frameworkRoot, selectedModule, host) : flowsInFolder(path.join(opts.outDir, 'recordings'), host); } catch { /* the page alone still gives guesses */ }
+      learned = { key, model: learn(flows) };
+    }
+    return learned.model;
+  };
+  const guesser = new Guesser(session, model, () => broadcast());
   let run = { running: false, code: null as number | null, output: '' };
   const api = { gen, userNamed: false } as Panel;
   const log = opts.log ?? (() => {});
@@ -119,6 +136,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       outDir: opts.frameworkRoot && selectedModule ? (() => { try { return recordingDestination(opts.frameworkRoot!, selectedModule, gen.flowName); } catch { return opts.outDir; } })() : path.resolve(opts.outDir),
       lastSave,
       clickStyle: session.defaultClickStyle,
+      guessing: { on: guesser.on, guesses: guesser.guesses },
     };
   };
 
@@ -143,6 +161,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       refreshRecordings();
     } else entries = saveFiles([...files(), recordingFile(session.steps, gen)], opts.outDir, { overwrite: opts.overwrite, cwd: opts.cwd });
     lastSave = { at: Date.now(), report: formatSaveReport(entries) };
+    forget();
     log('Saved:\n' + lastSave.report);
     broadcast();
     return entries;
@@ -287,8 +306,20 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
           // runs in the background: progress arrives through /events
           else await Promise.race([session.replayLoaded({ skip: body.action === 'skip' }), new Promise((r) => setTimeout(r, 50))]);
           return json(res, 202, state());
+        case '/api/guess':
+          await guesser.take(String(body.id), typeof body.text === 'string' ? body.text : undefined);
+          return json(res, 200, state());
+        case '/api/guess/show':
+          await guesser.point(typeof body.id === 'string' ? body.id : undefined);
+          return json(res, 200, {});
+        case '/api/guess/on':
+          guesser.setOn(body.on === true);
+          broadcast();
+          return json(res, 200, state());
         case '/api/modules':
           refreshRecordings();
+          forget();
+          guesser.refresh();
           return json(res, 200, state());
         case '/api/module':
           if (!opts.frameworkRoot) throw new Error('Framework mode is not enabled.');
@@ -297,6 +328,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
           refreshRecordings();
           codeEdits.clear();
           savedFile = null;
+          guesser.refresh();
           broadcast();
           return json(res, 200, state());
         case '/api/run': {
@@ -371,6 +403,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     close: () =>
       new Promise<void>((resolve) => {
         clearInterval(keepAlive);
+        guesser.close();
         for (const c of clients) c.end();
         server.closeAllConnections?.();
         server.close(() => resolve());

@@ -20,6 +20,7 @@ import type {
   ElementDescriptor,
   GeneratedFile,
   GenerateOptions,
+  LocatorChain,
   LocatorChoice,
   RankedCandidate,
   Step,
@@ -941,6 +942,66 @@ export class RecorderSession extends EventEmitter {
       frame = inner;
     }
     return frame;
+  }
+
+  // ---------------------------------------------------------------- suggested next steps
+
+  /** Commit what the user typed last; a guess made before that is out of date. */
+  private async readyForGuess(page: Page): Promise<void> {
+    if (this.mode === 'pause') throw new Error('Recording is paused. Choose Record first.');
+    const before = this.steps.length;
+    await this.flushPending();
+    if (this.steps.length !== before) throw new Error('Something was recorded in the meantime. Look at the new suggestions.');
+    if (page.isClosed()) throw new Error('This page was closed.');
+  }
+
+  /** Perform an action on a located element and record it, exactly as if the user did it in the browser. */
+  async perform(page: Page, chain: LocatorChain | null, action: Omit<PageEvent, 'target'>): Promise<void> {
+    await this.readyForGuess(page);
+    let frame = page.mainFrame();
+    let target: ElementDescriptor | null = null;
+    if (chain) {
+      const locator = toLocator(page, chain);
+      if ((await locator.count()) !== 1 || !(await locator.isVisible())) throw new Error('This element is no longer on the page.');
+      await locator.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+      const handle = await locator.elementHandle({ timeout: 3000 });
+      frame = (await handle?.ownerFrame()) ?? frame;
+      const found = await handle!.evaluate((el) => {
+        const hub = (window as unknown as { __tphub: { describe(e: unknown, ancestors: boolean): ElementDescriptor; isSecretField(e: unknown): boolean } }).__tphub;
+        return { target: hub.describe(el, true), secret: hub.isSecretField(el) };
+      });
+      await handle!.dispose();
+      target = found.target;
+      if (action.type === 'fill') action = { ...action, secret: action.secret || found.secret };
+    }
+    const before = this.steps.length;
+    await this.enqueue(page, frame, { ...action, target, applied: false });
+    if (this.steps.length === before) throw new Error(this.lastError ?? 'The step was not recorded.');
+  }
+
+  /** Add a check or a wait without touching the page. */
+  async addCheck(page: Page, kind: 'assert' | 'waitVisible' | 'waitHidden', target: TargetRef | null, assertion?: Assertion): Promise<void> {
+    await this.readyForGuess(page);
+    await this.lock.run(async () => {
+      const step = this.newStep(kind, target, this.pageInfo(page, await takeSnapshot(page)));
+      step.preAssert = false;
+      if (assertion) step.assertion = assertion;
+      this.finish(step, page);
+    });
+  }
+
+  /** Open an address in the page and record it. */
+  async openUrl(page: Page, url: string): Promise<void> {
+    await this.readyForGuess(page);
+    await this.lock.run(async () => {
+      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      const settle = await waitForSettle(page, this.trackers.get(page)!, { quietMs: this.opts.quietMs, timeoutMs: this.opts.settleTimeoutMs });
+      const snap = await takeSnapshot(page);
+      this.lastSnap.set(page, snap);
+      const step = this.newStep('goto', null, this.pageInfo(page, snap));
+      Object.assign(step, { value: url, settleMs: settle.ms, settleTimedOut: settle.timedOut });
+      this.finish(step, page);
+    });
   }
 
   // ---------------------------------------------------------------- commands (panel and toolbar)

@@ -244,6 +244,8 @@ export interface SnapElement {
   volatile: VolatileKind | null;
   landmark: boolean;
   leaf?: boolean; // no element children: its text can be asserted exactly
+  form?: string | null; // structural identity of the form it belongs to
+  submit?: boolean; // sends that form
   /** iframe selector chain when the element lives in a child frame. */
   frames?: string[];
   /** Filled by Node for some elements: a verified locator taken in this state. */

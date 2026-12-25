@@ -135,6 +135,10 @@ code comment). Drag a step by its number to reorder. Right: test name, live code
 under **Output options** the POM or flat style. **Save files** and **Run saved test** are always at the bottom.
 In a window narrower than 900 px the two sides are shown one at a time.
 
+**Probably next**, below the steps, suggests up to three next steps from your saved recordings and from what
+the page shows. Click one or press its number to do it in the browser and record it. See
+[README.md](README.md#suggested-next-steps).
+
 ---
 
 ## 5. All commands
@@ -209,7 +213,7 @@ npx tsx scripts/make-example.ts   # regenerate examples/demo-shop
 ```
 
 Layout: `src/locators` (candidates, pure ranking, live verification), `src/recorder` (session, settle,
-snapshots, in-page scripts `page-core.js`/`page-ui.js`), `src/suggest` (pure diff → checks),
+snapshots, in-page scripts `page-core.js`/`page-ui.js`), `src/suggest` (pure: diff → checks, steps → next step),
 `src/codegen` (model, page objects, spec, formatter, saving), `src/server` (panel), `fixtures/site`
 (demo shop and special-case pages), `test/` (unit and integration tests).
 

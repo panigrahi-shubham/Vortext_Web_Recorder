@@ -179,6 +179,12 @@
     outline.style.height = r.height + 4 + 'px';
     outline.classList.toggle('src', !!src);
   }
+  /** Show where a suggested next step would act; null hides it. */
+  T.showTarget = function (target) {
+    install();
+    if (target) showOutline(target);
+    else hideHover();
+  };
   function hideHover() {
     outline.style.display = 'none';
     tip.style.display = 'none';

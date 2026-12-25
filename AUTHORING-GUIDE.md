@@ -43,6 +43,10 @@ For a native select element, choose one or more options and click **Apply select
 
 Checkboxes and radios expose **Check / enable**. Checkboxes also expose **Uncheck / disable**. Existing hover, scroll, drag, right-click/double-click capture, assertions, waits, uploads, dialogs, iframe/shadow/popup handling and module execution remain available.
 
+## Let the recorder suggest the next step
+
+Look at **Probably next** below the steps. If one of the suggestions is what you want, click it or press its number: the recorder does it in the browser and adds the step. For a text field, change the text first if you need to. If none fits, go on in the website as usual.
+
 ## Edit recorded steps
 
 The panel lists one row per step. The newest step is open; click any other step to open its controls. The line beside the steps swings to the right where a locator is weak, and the number on the right is its strength out of 100.

@@ -118,6 +118,19 @@
   .empty { padding: 24px 16px; color: var(--soft); }
   .err { background: var(--sheet); border-left: 4px solid var(--weak); padding: 8px 12px; margin: 0 12px 8px 60px; overflow-wrap: anywhere; }
 
+  /* likely next steps: drawn hollow, because nothing here has happened yet */
+  #guesses { flex: none; background: var(--sheet); border-top: 1px solid var(--rule); padding: 8px 16px 10px; max-height: 45%; overflow: auto; }
+  #guessList { list-style: none; margin: 0; padding: 0; }
+  .guess { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 7px 0; border-top: 1px dashed var(--rule); }
+  .guess:first-child { border-top: 0; }
+  .guess kbd { font-family: var(--din); font-weight: 600; width: 22px; height: 22px; line-height: 20px; text-align: center; border: 1px dashed var(--act); border-radius: 50%; }
+  .guess .what { overflow-wrap: anywhere; font-weight: 600; }
+  .guess .why { grid-column: 2; color: var(--soft); font-size: 13px; }
+  .guess .why b { color: var(--fair); font-weight: 600; }
+  .guess input { grid-column: 2; margin-top: 4px; }
+  .guess button { grid-column: 3; grid-row: 1 / span 2; }
+  .guess input + button { grid-row: 1 / span 3; }
+
   /* test details, files and code */
   #code { background: var(--sheet); overflow: auto; }
   #setup { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 10px; align-items: center; padding: 12px 16px; }
@@ -202,6 +215,10 @@
     <div class="bar"><h2 id="stepsTitle">Steps</h2><span class="soft optional" title="Editing a step changes the saved code. It does not repeat the step in the browser.">Edits change the code, not the browser</span><span class="grow"></span><button id="undo">Undo</button><button id="clear">Clear</button></div>
     <div id="replayBar" hidden><span id="replayText" role="status"></span><div class="bar"><button id="replayStart" class="primary">Replay steps in browser</button><button id="replaySkip">I did this step by hand</button><button id="replayStop">Stop</button></div></div>
     <div id="steps"><div class="empty">Waiting for the recorder…</div></div>
+    <section id="guesses" aria-labelledby="guessTitle" hidden>
+      <div class="bar"><h2 id="guessTitle">Probably next</h2><span id="guessHint" class="soft"></span><span class="grow"></span><label class="field"><input type="checkbox" id="guessOn"> Suggest next steps</label></div>
+      <ol id="guessList"></ol>
+    </section>
   </section>
   <section class="pane" id="code" aria-label="Test and code">
     <div id="setup">
@@ -432,6 +449,87 @@
     drawTrace();
   }
 
+  // ---- suggested next steps: nothing happens until one is chosen
+  var guessDrawn = null, guessBusy = false;
+  function guessTitle(g) {
+    if (g.step.kind === 'fill') return (g.step.inputMode === 'append' ? 'Append to ' : 'Type into ') + g.step.target.describe + (g.step.target.anchor ? ' in "' + g.step.target.anchor + '"' : '');
+    if (g.tick) return describe(g.step) + ' (after the last step)';
+    return describe(g.step);
+  }
+  function renderGuesses() {
+    // the list above gets shorter or longer: keep following the newest step
+    var box = $('steps'), atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+    drawGuesses();
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  }
+  function drawGuesses() {
+    var fw = S.framework, replay = fw && fw.replay && fw.replay.status !== 'done';
+    var guessing = S.guessing || { on: false, guesses: [] };
+    $('guesses').hidden = !S.guessing || !S.steps.length || S.mode === 'pause' || !!replay;
+    $('guessOn').checked = guessing.on;
+    $('guessHint').textContent = !guessing.on ? '' : guessing.guesses.length ? 'Click one, or press its number' : 'Nothing to suggest for this page yet';
+    var drawn = JSON.stringify(guessing.guesses);
+    if (drawn === guessDrawn) return;
+    guessDrawn = drawn;
+    // keep a half-typed text, and the cursor in it
+    var active = document.activeElement, kept = {};
+    Array.prototype.forEach.call(document.querySelectorAll('#guessList input'), function (i) {
+      if (i.value !== i.defaultValue) kept[i.closest('.guess').dataset.guess] = i.value;
+    });
+    var focused = active && active.closest && active.closest('.guess');
+    var focusId = focused && focused.dataset.guess, focusTag = focused && active.tagName;
+    $('guessList').innerHTML = guessing.guesses.map(function (g, i) {
+      var ask = g.does === 'ask', title = esc(guessTitle(g));
+      return '<li class="guess" data-guess="' + esc(g.id) + '"><kbd>' + (i + 1) + '</kbd><span class="what">' + title + '</span>' +
+        '<span class="why">' + (g.risky ? '<b>May delete, buy or sign out.</b> ' : '') + esc(g.reason) + '</span>' +
+        (ask ? '<input type="' + (g.step.secret ? 'password' : 'text') + '" autocomplete="' + (g.step.secret ? 'new-password' : 'off') + '" aria-label="Text for ' + esc(g.step.target.describe) + '" placeholder="' + (g.env ? 'Empty: uses ' + esc(g.env) : 'Text to type') + '" value="' + esc(g.step.value || '') + '">' : '') +
+        '<button aria-label="' + (ask ? 'Type' : g.does === 'check' ? 'Add check' : 'Do it') + ': ' + title + '">' + (ask ? 'Type' : g.does === 'check' ? 'Add check' : 'Do it') + '</button></li>';
+    }).join('');
+    Array.prototype.forEach.call(document.querySelectorAll('.guess'), function (li) {
+      var input = li.querySelector('input');
+      if (input && kept[li.dataset.guess] !== undefined) input.value = kept[li.dataset.guess];
+      if (li.dataset.guess === focusId) (focusTag === 'INPUT' && input || li.querySelector('button')).focus({ preventScroll: true });
+    });
+  }
+  function takeGuess(li) {
+    if (!li || guessBusy) return;
+    var g = S.guessing.guesses.filter(function (x) { return x.id === li.dataset.guess; })[0];
+    if (!g) return;
+    var input = li.querySelector('input');
+    if (input && !input.value && !g.env) { input.focus(); return toast('Enter the text to type first.'); }
+    guessBusy = true;
+    $('guesses').setAttribute('aria-busy', 'true');
+    post('/api/guess', { id: g.id, text: input ? input.value : undefined }).then(function (r) { if (r.error) toast(r.error); else { S = r; render(); } }, function (e) { toast(e.message); }).then(function () {
+      guessBusy = false;
+      $('guesses').removeAttribute('aria-busy');
+    });
+  }
+  $('guessOn').onchange = function () { post('/api/guess/on', { on: this.checked }); };
+  $('guessList').addEventListener('click', function (e) { if (e.target.closest('button')) takeGuess(e.target.closest('.guess')); });
+  $('guessList').addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.matches('input')) takeGuess(e.target.closest('.guess')); });
+  // outline the element in the website while its suggestion is pointed at
+  var pointed = null;
+  function point(li) {
+    var id = li ? li.dataset.guess : null;
+    if (id === pointed) return;
+    pointed = id;
+    post('/api/guess/show', { id: id });
+  }
+  ['mouseover', 'focusin'].forEach(function (t) { $('guessList').addEventListener(t, function (e) { point(e.target.closest('.guess')); }); });
+  $('guessList').addEventListener('mouseleave', function () { point(null); });
+  $('guessList').addEventListener('focusout', function () { point(null); });
+  document.addEventListener('keydown', function (e) {
+    if (!/^[1-3]$/.test(e.key) || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('guesses').hidden || e.target.closest('input:not([type=checkbox]), textarea, select')) return;
+    var li = document.querySelectorAll('.guess')[e.key - 1];
+    if (!li) return;
+    e.preventDefault();
+    var g = S.guessing.guesses[e.key - 1];
+    if (g.risky) { li.querySelector('button').focus(); return toast('This may delete, buy or sign out. Click its button to do it.'); }
+    var input = li.querySelector('input');
+    if (input && !input.value && !g.env) return input.focus();
+    takeGuess(li);
+  });
+
   // The trace: the further a point swings out from the left, the weaker that step's locator.
   // The grid lines mark 100, 75, 45 and 0.
   function traceX(score) { return 12 + (100 - score) * 0.4; }
@@ -585,6 +683,7 @@
     });
     $('saveInfo').textContent = fw && !fw.module ? 'Choose a module before saving.' : S.lastSave ? 'Last saved ' + new Date(S.lastSave.at).toLocaleTimeString() : 'Not saved yet.';
     renderSteps();
+    renderGuesses();
     renderFiles();
   }
 

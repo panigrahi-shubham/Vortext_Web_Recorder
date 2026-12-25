@@ -198,6 +198,26 @@ notepad tests/my-product/verify-add-product/specs/verify-add-product.spec.ts
 
 The replay does not evaluate assertions; use **Run saved test** for that. Every update first copies the previous version to `.tmp/recording-backups/<module>/<test>/`. Those copies are not removed automatically.
 
+## Suggested next steps
+
+While you record, **Probably next** at the bottom of the step list shows up to three likely next steps. Click one, or press **1**, **2** or **3** while the panel is in front. The recorder does the step in the browser and records it like any other step, with its locator and suggested checks. Point at a suggestion to see the element outlined in the website.
+
+Each suggestion says why it is there:
+
+- **Came next in 2 of 3 saved tests**: your saved tests did this after the same steps. The recorder reads saved tests of the same site, and all tests of the module you chose.
+- **Used on this page in 2 saved tests**, **You did this earlier in this test**.
+- **The next empty field**, **The button after the field**, **Fits what you typed**, **Answers the message on the page**: read from the page, so this works before you have any saved test.
+
+What it does not do:
+
+- Nothing happens until you choose a suggestion. Going on by hand is always fine.
+- It offers only elements that are on the page now, and only checks that are true now.
+- Passwords and other secrets are never suggested. You type them again, or leave the box empty if the TEST_* variable is set.
+- Buttons that delete, pay, order or sign out are offered only if a saved test used them. They carry a warning and need a click, not a number key.
+- Uploads and drags are not suggested.
+
+Everything runs on your computer, without AI and without a network request. Clear **Suggest next steps** to turn it off until you restart the recorder. More saved tests give better suggestions.
+
 ## Modules
 
 ```powershell

@@ -518,6 +518,8 @@
         volatile: vk,
         landmark: role === 'heading' || !!vk,
         leaf: el.children.length === 0,
+        form: interactive && el.form ? pathOf(el.form) : null,
+        submit: interactive && !!el.form && (el.type === 'submit' || el.type === 'image'),
       });
     }
     // repeated groups (list items, rows, cards)

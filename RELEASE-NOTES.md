@@ -1,3 +1,7 @@
+# Unreleased
+
+- **Suggested next steps.** While recording, the panel shows up to three likely next steps, learned from saved tests of the same site or module and read from the page. Choosing one performs and records it. It runs locally, never offers secrets, and marks steps that may delete, buy or sign out. See "Suggested next steps" in README.md.
+
 # Vortex QA 3.0.0
 
 V3 retains the result and evidence of each framework test execution, so a later passing run does not erase the earlier failure. Both the npm recorder and Locator Scout extension carry version `3.0.0`.
