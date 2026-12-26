@@ -9,6 +9,8 @@ import { pageClassName, slug } from '../codegen/naming';
 import { formatSaveReport, saveFiles, type SaveEntry } from '../codegen/save';
 import { recordingFile } from '../commands/recording';
 import type { Mode, RecorderSession, ReplayState, StepPatch } from '../recorder/session';
+import { makeProviders, readConfig } from '../locator-ai/config';
+import type { LocatorProvider } from '../locator-ai/types';
 import type { GeneratedFile, GenerateOptions } from '../types';
 import { Guesser, type Guess } from '../recorder/guess';
 import { learn, type Model } from '../suggest/next-step';
@@ -20,6 +22,8 @@ import { AiAssistant, AiError, buildPreview, type AiTask, type Provider, type Ai
 
 export interface PanelOptions {
   aiAssistant?: AiAssistant; // injectable provider transport for isolated verification
+  locatorProviders?: LocatorProvider[]; // for tests: used instead of the ones chosen in .env
+  locatorTimeoutMs?: number;
   frameworkRoot?: string;
   module?: string;
   port: number;
@@ -75,6 +79,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
   const gen = { ...opts.gen };
   const codeEdits = new Map<string, string>();
   const ai = opts.aiAssistant ?? new AiAssistant();
+  let locatorSearch: AbortController | null = null; // one at a time
   const knownSecrets = () => session.steps.filter(s => s.secret && s.value).map(s => s.value!);
   let selectedModule = opts.module ?? '';
   let savedFile: string | null = null;
@@ -274,11 +279,32 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       if (session.replayState?.status === 'running' && !['/api/replay', '/api/modules'].includes(p) && !p.startsWith('/api/ai/')) throw new Error('The saved steps are being replayed. Stop the replay first.');
       const duplicate = /^\/api\/step\/([\w-]+)\/duplicate$/.exec(p);
       if (duplicate && req.method === 'POST') return json(res, session.duplicateStep(duplicate[1]) ? 200 : 404, state());
+      const suggestFor = /^\/api\/step\/([\w-]+)\/suggest-locator$/.exec(p);
+      if (suggestFor && req.method === 'POST') {
+        if (locatorSearch) throw new Error('Vortex is already looking for a locator. Wait for it, or cancel it.');
+        const config = readConfig(opts.frameworkRoot ?? opts.cwd);
+        const search = (locatorSearch = new AbortController());
+        res.on('close', () => search.abort()); // the panel was closed or reloaded
+        try {
+          const found = await session.suggestLocator(suggestFor[1], { providers: opts.locatorProviders ?? makeProviders(config), signal: search.signal, timeoutMs: opts.locatorTimeoutMs });
+          return json(res, 200, { ...found, notes: [...config.problems, ...found.notes], locators: found.locators.map(({ code, score, reason, source }) => ({ code, score, reason, source })) });
+        } finally {
+          locatorSearch = null;
+        }
+      }
+      const useLocator = /^\/api\/step\/([\w-]+)\/use-locator$/.exec(p);
+      if (useLocator && req.method === 'POST') {
+        await session.useLocator(useLocator[1], Number(body.index));
+        return json(res, 200, state());
+      }
       const stepMatch = /^\/api\/step\/([\w-]+)(\/move)?$/.exec(p);
       if (stepMatch && req.method === 'DELETE') return json(res, session.deleteStep(stepMatch[1]) ? 200 : 404, state());
       if (stepMatch && stepMatch[2]) return json(res, session.moveStep(stepMatch[1], Number(body.to)) ? 200 : 404, state());
       if (stepMatch) return json(res, session.updateStep(stepMatch[1], body as StepPatch) ? 200 : 404, state());
       switch (p) {
+        case '/api/suggest-locator/cancel':
+          locatorSearch?.abort();
+          return json(res, 200, {});
         case '/api/ai/configure': {
           const settings=ai.configure({enabled:body.enabled===true,provider:String(body.provider) as Provider,model:String(body.model ?? ''),baseUrl:String(body.baseUrl ?? ''),apiKey:typeof body.apiKey==='string'?body.apiKey:undefined,maxOutputTokens:Number(body.maxOutputTokens ?? 1024),maxRequests:Number(body.maxRequests ?? 20)});
           broadcast();return json(res,200,{ai:settings});
@@ -416,6 +442,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     close: () =>
       new Promise<void>((resolve) => {
         clearInterval(keepAlive);
+        locatorSearch?.abort();
         guesser.close();
         for (const c of clients) c.end();
         server.closeAllConnections?.();

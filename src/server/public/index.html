@@ -114,6 +114,12 @@
   .sug input { margin-top: 3px; }
   .sug code { font-size: 12px; color: var(--soft); display: block; overflow-wrap: anywhere; }
   .settle { color: var(--soft); font-size: 13px; }
+  .better { display: grid; gap: 8px; justify-items: start; }
+  .better ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; width: 100%; }
+  .better li { display: flex; gap: 10px; }
+  .better li > div { display: grid; gap: 4px; justify-items: start; min-width: 0; }
+  .better code { overflow-wrap: anywhere; }
+  .better details { font-size: 13px; } .better details ul { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
   #head { margin-left: 60px; padding: 10px 12px 0 32px; color: var(--soft); }
   .empty { padding: 24px 16px; color: var(--soft); }
   .err { background: var(--sheet); border-left: 4px solid var(--weak); padding: 8px 12px; margin: 0 12px 8px 60px; overflow-wrap: anywhere; }
@@ -330,7 +336,13 @@
     return out + esc(code.slice(last));
   }
 
+  function canBeOptional(s) {
+    return ['click', 'dblclick', 'rightclick', 'check', 'uncheck'].indexOf(s.kind) >= 0 && s.target && s.target.kind !== 'coords' && s.clickStyle !== 'coords' && !s.popup && !s.download;
+  }
   function describe(s) {
+    return describeAction(s) + (s.optional && canBeOptional(s) ? ', if it is shown' : '');
+  }
+  function describeAction(s) {
     var t = s.target;
     var what = t ? t.describe + (t.anchor ? ' in "' + t.anchor + '"' : '') : '';
     switch (s.kind) {
@@ -347,6 +359,37 @@
       case 'waitHidden': return 'Wait until ' + what + ' is hidden';
       default: return (s.modifiers || []).map(function (m) { return (m === 'ControlOrMeta' || m === 'Control' ? 'Ctrl' : m) + '+'; }).join('') + s.kind.charAt(0).toUpperCase() + s.kind.slice(1) + ' ' + what;
     }
+  }
+
+  // ---- suggest better locator: nothing changes until "Use this" is chosen
+  var better = {}; // step id -> { busy } or the last answer
+  function locatorHelp(s) {
+    if (!s.target || (s.assertion && s.assertion.type === 'countEquals')) return '';
+    var b = better[s.id];
+    if (b && b.busy) return '<div class="better" role="status">Looking for a better locator… <button data-act="betterCancel">Cancel</button></div>';
+    var h = '<div class="better"><button data-act="better">Suggest better locator</button>';
+    if (b && b.error) h += '<div class="warn">' + esc(b.error) + '</div>';
+    if (b && b.locators) {
+      if (b.warning) h += '<div class="warn">' + esc(b.warning) + '</div>';
+      if (b.locators.length) h += '<ol>' + b.locators.map(function (l, k) {
+        var now = l.code === s.target.code;
+        return '<li><span class="score ' + color(l.score) + '" title="Locator strength, out of 100">' + l.score + '</span><div><code>' + esc(l.code.replace(/^page\./, '')) + '</code>' +
+          '<div class="settle">' + esc(l.reason) + (l.source !== 'rules' ? ' Suggested by ' + esc(l.source) + '.' : '') + ' Tested on the page: matches only this element.</div>' +
+          (now ? '<b>In use</b>' : '<button data-act="betterUse" data-k="' + k + '">Use this</button>') + '</div></li>';
+      }).join('') + '</ol>';
+      if (b.notes.length) h += '<details><summary>What was tried</summary><ul>' + b.notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul></details>';
+    }
+    return h + '</div>';
+  }
+  function betterAct(act, id, button) {
+    if (act === 'betterCancel') { button.disabled = true; post('/api/suggest-locator/cancel'); return; }
+    if (act === 'betterUse') {
+      post('/api/step/' + id + '/use-locator', { index: Number(button.dataset.k) }).then(function (r) { toast(r.error || 'Locator changed. The old one is under "Other locators".'); });
+      return;
+    }
+    better[id] = { busy: true };
+    renderSteps();
+    post('/api/step/' + id + '/suggest-locator').then(function (r) { better[id] = r; renderSteps(); }, function () { better[id] = { error: 'The recorder did not answer. Try again.' }; renderSteps(); });
   }
 
   function stepCard(s, i) {
@@ -383,12 +426,16 @@
     if (s.target && s.kind !== 'assert' && s.kind !== 'waitVisible' && s.kind !== 'waitHidden') {
       row.push('<label title="Pre-assertion"><input type="checkbox" data-act="pre"' + (s.preAssert ? ' checked' : '') + '> Check the element is ready first</label>');
     }
+    if (canBeOptional(s)) {
+      row.push('<label title="For popups, cookie banners and offers that do not always appear. The test waits up to 3 seconds, then goes on without this step."><input type="checkbox" data-act="optional"' + (s.optional ? ' checked' : '') + '> Skip if not shown (popups)</label>');
+    }
     if (row.length) h += '<div class="row">' + row.join('') + '</div>';
     if (s.alternatives && s.alternatives.length) {
       h += '<label class="wide">Other locators <select data-act="alt"><option value="">Keep the current one</option>' + s.alternatives.map(function (a, k) {
         return '<option value="' + k + '">' + a.score + '  ' + esc(a.code.replace(/^page\./, '')) + '</option>';
       }).join('') + '</select></label>';
     }
+    h += locatorHelp(s);
     if (checks.length) {
       h += '<div class="sugs"><div class="h">Suggested checks</div>' + checks.map(function (g) {
         var code = g.assertion.target ? g.assertion.target.code : 'page';
@@ -438,7 +485,7 @@
     S.steps.forEach(function (s, i) {
       var card = editing;
       if (!editing || editing.dataset.id !== s.id) {
-        var key = JSON.stringify(s) + i;
+        var key = JSON.stringify(s) + i + JSON.stringify(better[s.id] || null);
         var cached = cardCache[s.id];
         card = cached && cached.key === key ? cached.el : stepCard(s, i);
         cardCache[s.id] = { key: key, el: card };
@@ -726,6 +773,7 @@
     if (act === 'inputMode') post('/api/step/' + id, { inputMode: e.target.value });
     if (act === 'typingDelay') post('/api/step/' + id, { typingDelay: Number(e.target.value) });
     if (act === 'pre') post('/api/step/' + id, { preAssert: e.target.checked });
+    if (act === 'optional') post('/api/step/' + id, { optional: e.target.checked }).then(function (r) { if (r && r.error) toast(r.error); });
     if (act === 'style') post('/api/step/' + id, { clickStyle: e.target.value });
     if (act === 'sug') post('/api/step/' + id, { suggestion: { id: e.target.dataset.sid, accepted: e.target.checked } });
     if (act === 'dialog') post('/api/step/' + id, { dialogAction: e.target.value });
@@ -735,6 +783,7 @@
   $('steps').addEventListener('click', function (e) {
     var act = e.target.dataset.act;
     if (act === 'toggle') { var c = e.target.closest('.card'); toggled[c.dataset.id] = !c.classList.contains('open'); setOpen(c, toggled[c.dataset.id]); return; }
+    if (/^better/.test(act || '')) { betterAct(act, e.target.closest('.card').dataset.id, e.target); return; }
     if (act === 'duplicate') { var duplicateCard=e.target.closest('.card');post('/api/step/'+duplicateCard.dataset.id+'/duplicate');return; }
     if (act === 'copyLocator') { var locatorCard=e.target.closest('.card');var step=S.steps.find(function(s){return s.id===locatorCard.dataset.id;});navigator.clipboard.writeText(step.target.code).then(function(){toast('Locator copied');},function(){toast('Clipboard unavailable: select and copy the locator text.');});return; }
     if (act !== 'delete') return;

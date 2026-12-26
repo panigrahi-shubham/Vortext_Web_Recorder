@@ -49,6 +49,7 @@ export function renderSpec(model: FlowModel, stepCount: number, threshold = 8): 
     for (const c of [...used].sort()) lines.push(`import { ${c} } from '../pages/${c}';`);
   }
   if (model.smartHelpers.size && model.style === 'flat') lines.push(`import { ${[...model.smartHelpers].sort().join(', ')} } from '../utils/smart';`);
+  if (model.usesOptional) lines.push("import { isShown } from '../utils/optional';");
   if (Object.keys(model.data).length) lines.push(`import data from '../fixtures/${model.slug}.data.json';`);
   lines.push('');
   if (model.secrets.length) {

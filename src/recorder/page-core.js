@@ -410,6 +410,45 @@
     return d;
   };
 
+  /**
+   * A small, harmless picture of an element and what is around it, for "Suggest better locator".
+   * Only known attributes are read. What a field contains is never read.
+   */
+  var OUTLINE_ATTRS = /^(?:id|class|role|type|name|placeholder|title|alt|href|src|for|aria-[a-z]+|data-(?:test|testid|test-id|qa|cy))$/;
+  function outlineOne(el, depth) {
+    var tag = el.tagName.toLowerCase();
+    var out = { tag: tag, attributes: {} };
+    Array.prototype.forEach.call(el.attributes, function (a) {
+      if (a.name !== TESTID && !OUTLINE_ATTRS.test(a.name)) return;
+      var v = a.name === 'href' || a.name === 'src' ? a.value.replace(/^data:.*/i, 'data:').replace(/[?#].*$/, '') : a.value;
+      out.attributes[a.name] = norm(v).slice(0, 300);
+    });
+    if (isTextField(el) || tag === 'select' || tag === 'input') return out;
+    if (depth > 0) {
+      var kids = Array.prototype.filter.call(el.children, function (c) { return !isOwnUi(c) && !/^(?:script|style|template|noscript)$/i.test(c.tagName); }).slice(0, 5);
+      if (kids.length) out.children = kids.map(function (c) { return outlineOne(c, depth - 1); });
+    }
+    // the text of fields inside it is what the user typed: only an element without any may show its text
+    if (!el.querySelector('input,textarea,select,[contenteditable]')) out.text = clip(visibleText(el), 300);
+    return out;
+  }
+  T.outline = function (el) {
+    var parent = parentOf(el);
+    var siblings = [];
+    if (parent) {
+      var all = Array.prototype.filter.call(parent.children, function (c) { return !isOwnUi(c) && !/^(?:script|style|template|noscript)$/i.test(c.tagName); });
+      var at = all.indexOf(el);
+      // nearest first
+      for (var i = 1; i <= 3; i++) {
+        if (at - i >= 0) siblings.push(outlineOne(all[at - i], 0));
+        if (at >= 0 && all[at + i]) siblings.push(outlineOne(all[at + i], 0));
+      }
+    }
+    var p = parent && !/^(?:body|html)$/i.test(parent.tagName) ? outlineOne(parent, 0) : null;
+    if (p) delete p.text; // it repeats the texts of the siblings
+    return { element: outlineOne(el, 2), parent: p, siblings: siblings };
+  };
+
   /** Clicks on an icon inside a button should target the button. */
   var INTERACTIVE_SEL = 'a[href],button,input,select,textarea,summary,label,[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=checkbox],[role=radio],[role=option],[role=switch],[role=treeitem],[role=combobox]';
   T.retarget = function (el) {

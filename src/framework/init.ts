@@ -14,6 +14,10 @@ export function initProject(root: string): string[] {
     write('playwright.config.ts', fs.readFileSync(path.join(__dirname, '..', '..', 'playwright.config.ts'), 'utf8'));
   }
   write('tsconfig.qa.json', JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'preserve', moduleResolution: 'bundler', strict: true, esModuleInterop: true, resolveJsonModule: true, skipLibCheck: true, noEmit: true }, include: ['tests/**/*.ts', 'playwright.config.ts'] }, null, 2) + '\n');
+  // .env may hold an API key: keep it out of Git
+  write('.gitignore', '.env\n');
+  const ignored = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
+  if (!/^\/?\.env\*?\s*$/m.test(ignored)) { fs.appendFileSync(path.join(root, '.gitignore'), `${ignored && !ignored.endsWith('\n') ? '\n' : ''}.env\n`); written.push('.gitignore (.env added)'); }
   fs.mkdirSync(path.join(root, 'tests', 'my-product'), { recursive: true });
   return written;
 }

@@ -233,6 +233,33 @@ What it does not do:
 
 Everything runs on your computer, without AI and without a network request. Clear **Suggest next steps** to turn it off until you restart the recorder. More saved tests give better suggestions.
 
+## Skip if not shown
+
+For a popup, a permission question or an offer that does not always appear. On the click that closes it, tick **Skip if not shown**. The test waits up to 3 seconds for the control. If it appears, the step runs; if not, the test goes on without it. It works for steps that use a locator, not for a position on the page. Do not use it for a control that must be there, because the test would no longer notice that it is missing.
+
+## Suggest better locator
+
+Press **Suggest better locator** on a step. Vortex shows up to three locators, best first, with a reason for each. Nothing changes until you choose **Use this**; the old locator stays under **Other locators**.
+
+1. Vortex tries its own rules first. If one gives a steady locator, that is the answer and no AI is asked.
+2. If not, and AI help is on, it asks Groq, then Claude Code, then Codex, and skips any that is not set up.
+3. It tests every suggestion on the live page. A suggestion counts only if it matches exactly one element, the one you recorded. Generated names and long position chains are refused. **What was tried** lists what was refused and why.
+4. If nothing better is found, your locator stays and Vortex says so.
+
+The recorder's browser must show the page of that step. If it has changed so much that Vortex cannot be certain which one you recorded, it asks you to go back or record the step again.
+
+**Turn on AI help.** It is off by default. Create a file named `.env` in your test project (see `.env.example`) and set `VORTEX_LOCATOR_AI=on`.
+
+| Setting | Meaning |
+| --- | --- |
+| `VORTEX_LOCATOR_AI` | `on` or `off` (default) |
+| `VORTEX_LOCATOR_AI_ORDER` | who is asked, in order; default `groq,claude,codex` |
+| `GROQ_API_KEY`, `GROQ_MODEL` | needed for Groq only |
+
+Claude Code and Codex use the login you already have on this computer.
+
+**What is sent.** Only the recorded element, its parent and up to six neighbours, at most 6,000 characters. Phone numbers, emails, codes, tokens, web address queries and everything you typed while recording (from 3 characters) are hidden first. What a field contains is never read. Other text near the element, such as a name or a price, is sent, so keep AI help off for confidential apps. The programs run in an empty folder without tools, and stop after 60 seconds or when you press **Cancel**.
+
 ## Modules
 
 ```powershell
@@ -276,7 +303,7 @@ Normal runner exit codes are propagated. A child terminated by a signal returns 
 
 ## Configuration and session reuse
 
-Set environment variables in PowerShell; .env.example is a reference and is not automatically loaded:
+Set environment variables in PowerShell. A `.env` file is read only for [Suggest better locator](#suggest-better-locator):
 
 ```powershell
 $env:BASE_URL = 'https://your-staging-app.example'

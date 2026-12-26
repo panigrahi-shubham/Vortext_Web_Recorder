@@ -35,7 +35,11 @@ it('initializes a consumer project repeatedly without overwriting existing confi
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-init-'));
   try {
     fs.writeFileSync(path.join(root, 'playwright.config.js'), '// user configuration');
-    assert.deepEqual(initProject(root), ['tsconfig.qa.json']);
+    assert.deepEqual(initProject(root), ['tsconfig.qa.json', '.gitignore']);
+    assert.deepEqual(initProject(root), []);
+    fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules'); // an existing file is kept, and .env is added
+    assert.deepEqual(initProject(root), ['.gitignore (.env added)']);
+    assert.equal(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), 'node_modules\n.env\n');
     assert.deepEqual(initProject(root), []);
     assert.equal(fs.readFileSync(path.join(root, 'playwright.config.js'), 'utf8'), '// user configuration');
     assert.equal(fs.existsSync(path.join(root, 'playwright.config.ts')), false);

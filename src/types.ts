@@ -214,6 +214,7 @@ export interface Step {
   assertion?: Assertion;
   page: StepPage;
   preAssert: boolean;
+  optional?: boolean; // "Skip if not shown": for popups that do not always appear
   clickStyle: ClickStyle;
   coords?: { x: number; y: number; vw: number; vh: number };
   modifiers?: ClickModifier[]; // keys held during a click
