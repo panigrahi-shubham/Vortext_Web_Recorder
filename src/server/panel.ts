@@ -15,6 +15,7 @@ import { learn, type Model } from '../suggest/next-step';
 import { discoverModules, moduleDirectory } from '../framework/modules';
 import { EditedFilesError, flowsInFolder, frameworkPreview, hostOf, listRecordings, openRecording, recordingDestination, savedFlows, saveRecording, updateRecording, type SavedRecording } from '../framework/saving';
 import { runTests } from '../framework/runner';
+import type { Why } from '../framework/why';
 import { AiAssistant, AiError, buildPreview, type AiTask, type Provider, type AiStatus } from '../ai/assistant';
 
 export interface PanelOptions {
@@ -42,10 +43,12 @@ export interface Panel {
   close(): Promise<void>;
 }
 
+export interface RunState { running: boolean; code: number | null; output: string; why?: Why[] }
+
 export interface PanelState {
   ai: AiStatus;
   editedFiles: string[];
-  framework?: { modules: string[]; module: string; savedFile: string | null; recordings: SavedRecording[]; opened: { module: string; name: string; editedFiles: string[] } | null; replay: ReplayState | null; run: { running: boolean; code: number | null; output: string } };
+  framework?: { modules: string[]; module: string; savedFile: string | null; recordings: SavedRecording[]; opened: { module: string; name: string; editedFiles: string[] } | null; replay: ReplayState | null; run: RunState };
   status: 'recording' | 'paused' | 'busy';
   mode: Mode;
   url: string;
@@ -95,7 +98,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     return learned.model;
   };
   const guesser = new Guesser(session, model, () => broadcast());
-  let run = { running: false, code: null as number | null, output: '' };
+  let run: RunState = { running: false, code: null, output: '' };
   const api = { gen, userNamed: false } as Panel;
   const log = opts.log ?? (() => {});
   const debugDirectory = opts.frameworkRoot ? path.join(opts.frameworkRoot, '.tmp', 'recorder-debug') : path.join(opts.outDir, 'assets');
@@ -256,6 +259,15 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       }
       if (req.method === 'GET' && p === '/api/state') return json(res, 200, state());
       if (req.method === 'GET' && p === '/api/files') return json(res, 200, files());
+      if (req.method === 'GET' && p === '/api/run/screenshot') {
+        // only the picture that belongs to a failure of the last run, never a path from the request
+        const shot = run.why?.[Number(url.searchParams.get('test'))]?.screenshot;
+        const file = shot && opts.frameworkRoot ? path.resolve(opts.frameworkRoot, shot) : '';
+        if (!file.endsWith('.png') || !fs.existsSync(file)) return json(res, 404, { error: 'No screenshot was saved for this failure.' });
+        res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
+        res.end(fs.readFileSync(file));
+        return;
+      }
       if (req.method !== 'POST' && req.method !== 'DELETE') return json(res, 404, { error: 'not found' });
       if (req.method === 'POST' && !(req.headers['content-type'] ?? '').includes('application/json')) return json(res, 415, { error: 'send application/json' });
       const body = req.method === 'POST' ? await readBody(req) : {};
@@ -336,8 +348,9 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
           if (run.running) throw new Error('A test run is already active.');
           run = { running: true, code: null, output: '' };
           const append = (s: string) => { run.output = (run.output + s).slice(-40000); broadcast(); };
-          void runTests(opts.frameworkRoot, { file: savedFile }, append).then(result => {
+          void runTests(opts.frameworkRoot, { file: savedFile }, append, knownSecrets()).then(result => {
             run.code = result.code;
+            run.why = result.why;
             run.output = result.output.slice(-40000) + (result.runId ? `\nRun saved: ${result.runId}\nView runs: vortex-qa history` : '');
           }).catch(e => { run.code = 1; run.output = e.message; }).finally(() => { run.running = false; broadcast(); });
           broadcast();

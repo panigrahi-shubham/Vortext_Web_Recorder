@@ -167,6 +167,15 @@
   #runPanel .bar { padding: 8px 16px; }
   #runTitle.pass { color: var(--strong); } #runTitle.fail { color: var(--weak); }
   #runOutput { margin: 0; max-height: 26vh; overflow: auto; padding: 0 16px 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+  #why { max-height: 44vh; overflow: auto; padding: 0 16px 12px; display: grid; gap: 12px; }
+  .why { border-left: 3px solid var(--weak); padding-left: 12px; display: flex; gap: 16px; align-items: flex-start; }
+  .why > div { flex: 1; min-width: 0; display: grid; gap: 6px; overflow-wrap: anywhere; }
+  .why h3 { margin: 0; font-size: 15px; }
+  .why p, .why ul { margin: 0; }
+  .why ul { padding-left: 18px; font-size: 12px; }
+  .why img { width: 200px; max-height: 130px; object-fit: cover; object-position: top; border: 1px solid var(--rule); display: block; }
+  #runDetails summary { padding: 0 16px 10px; color: var(--soft); cursor: pointer; }
+  @media (max-width: 640px) { .why { flex-direction: column; } }
   footer { flex: none; background: var(--sheet); border-top: 1px solid var(--rule); padding: 10px 16px; display: flex; gap: 10px; align-items: center; }
   #saveState { flex: 1; min-width: 0; display: grid; }
   #saveState span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -270,7 +279,7 @@
     </details>
   </section>
 </main>
-<section id="runPanel" aria-labelledby="runTitle" hidden><div class="bar"><h2 id="runTitle" role="status"></h2><span class="grow"></span><button id="runHide">Hide</button></div><pre id="runOutput" tabindex="0"></pre></section>
+<section id="runPanel" aria-labelledby="runTitle" hidden><div class="bar"><h2 id="runTitle" role="status"></h2><span class="grow"></span><button id="runHide">Hide</button></div><div id="why" tabindex="0" aria-label="Why it failed" hidden></div><details id="runDetails" open><summary>Technical details</summary><pre id="runOutput" tabindex="0"></pre></details></section>
 <footer>
   <div id="saveState"><span id="saveInfo"></span><span id="savedPath" class="soft"></span></div>
   <button id="save" class="primary">Save files</button><button id="runSaved" hidden>Run saved test</button>
@@ -594,6 +603,26 @@
     $('aiSend').disabled=!aiRequestedTask||aiSettingsDirty||!ai.enabled||!ai.hasKey||ai.busy||!$('aiApprove').checked||!$('aiPreview').value.trim();
     $('aiConfigure').disabled=ai.busy;$('aiClear').disabled=ai.busy;$('aiPreviewButton').disabled=ai.busy;$('aiTask').disabled=ai.busy;
   }
+  var whyShown = '';
+  function renderWhy(run) {
+    var list = !run.running && run.why || [];
+    var html = list.map(function (w, i) {
+      return '<div class="why"><div><h3>' + esc(w.title) + '</h3>' +
+        (w.symptom ? '<p>After that: ' + esc(w.symptom) + '.</p>' : '') +
+        (w.step ? '<p>Failed at step <b>' + esc(w.step) + '</b></p>' : '') +
+        (w.expected !== undefined && w.actual !== undefined ? '<p>Expected: ' + esc(w.expected) + '<br>Actual: ' + esc(w.actual) + '</p>' : '') +
+        '<p>' + esc(w.hint) + '</p>' +
+        (w.site.length ? '<p class="soft">Errors from the website during this test:</p><ul>' + w.site.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' : '') +
+        '<div><button class="primary" data-bug="' + i + '">Copy bug report</button></div></div>' +
+        (w.screenshot ? '<a href="/api/run/screenshot?test=' + i + '" target="_blank" title="Open the screenshot"><img src="/api/run/screenshot?test=' + i + '&amp;at=' + encodeURIComponent(w.startedAt) + '" alt="The page when the test failed"></a>' : '') + '</div>';
+    }).join('');
+    // unchanged results keep their scroll position, and the technical details stay as the user left them
+    if (html === whyShown) return;
+    whyShown = html;
+    $('why').innerHTML = html;
+    $('why').hidden = !html;
+    $('runDetails').open = !html;
+  }
   function renderReplay(fw) {
     var r = fw.replay;
     $('replayBar').hidden = !r;
@@ -645,6 +674,7 @@
       $('runPanel').hidden = runHidden || (!fw.run.running && !fw.run.output);
       $('runTitle').textContent = fw.run.running ? 'Running the saved test' : fw.run.code === 0 ? 'Test passed' : 'Test failed';
       $('runTitle').className = fw.run.running ? '' : fw.run.code === 0 ? 'pass' : 'fail';
+      renderWhy(fw.run);
       $('runOutput').textContent = (fw.run.running || fw.run.code === null ? '' : 'Runner exit code: ' + fw.run.code + '\n') + fw.run.output.replace(/\x1b\[[0-9;]*m/g, ''); // terminal colours
     }
     var replaying = fw && fw.replay && fw.replay.status === 'running';
@@ -745,6 +775,11 @@
   // ---- header and options
   $('module').onchange = function () { post('/api/module', { module: this.value }).then(function (r) { if(r.error) toast(r.error); }); };
   $('refreshModules').onclick = function () { post('/api/modules').then(function (r) { if(r.error) return toast(r.error); S=r; render(); }); };
+  $('why').onclick = function (e) {
+    var b = e.target.closest('[data-bug]');
+    if (!b) return;
+    navigator.clipboard.writeText(S.framework.run.why[b.dataset.bug].report).then(function () { toast('Bug report copied. Paste it into your bug tracker, then attach the screenshot.'); }, function () { toast('Copy failed. The same text is saved as bug-report-' + (Number(b.dataset.bug) + 1) + '.txt in the run folder.'); });
+  };
   $('runHide').onclick = function () { runHidden = true; $('runPanel').hidden = true; };
   // narrow windows show one pane: the one chosen, or the one last used while both were visible
   function showView(name) {

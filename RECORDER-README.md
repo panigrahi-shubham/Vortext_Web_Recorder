@@ -132,7 +132,7 @@ Left: one row per step with its locator and score. The line beside the rows swin
 locator is weak. The newest step is open; click a step to open it: pre-assertion ("Check the element is
 ready first"), click style, **other locators**, suggested checks, dialog accept/dismiss and a note (becomes a
 code comment). Drag a step by its number to reorder. Right: test name, live code for every file, Copy, and
-under **Output options** the POM or flat style. **Save files** and **Run saved test** are always at the bottom.
+under **Output options** the POM or flat style. **Save files** and **Run saved test** are always at the bottom. If the test fails, the panel says why, and **Copy bug report** gives a report ready to paste.
 In a window narrower than 900 px the two sides are shown one at a time.
 
 **Probably next**, below the steps, suggests up to three next steps from your saved recordings and from what

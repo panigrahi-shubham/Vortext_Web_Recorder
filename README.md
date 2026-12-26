@@ -107,6 +107,21 @@ Configurations that ignore this variable retain status and console output in his
 
 The Chrome extension is included in the coordinated V3 release; this milestone changes the npm recorder's reporting workflow, with the extension's locator behavior preserved.
 
+
+### Why it failed
+
+After a failed run, the panel shows the most likely reason, the step, expected and actual values, a screenshot, and what to do next. `vortex-qa run` prints the same. The full Playwright output stays under **Technical details**.
+
+- **The website's fault:** a server error, a missing page or a JavaScript error is named as the reason only if it came from the tested site itself and happened after the last action before the failure. Other errors, such as from adverts or earlier in the test, are listed but not blamed.
+- **The test's fault:** for example, the element is not there, several elements match, a popup covers it, the button is disabled, or a value differs.
+- If the cause is not clear, it says so and shows the original error.
+
+**Copy bug report** copies the title, steps up to the failure, expected and actual result, website errors and details of the run. The same text is saved as `bug-report-1.txt` (one file per failed test) in `reports/history/<run-id>/`, next to `why.json`.
+
+Web addresses are written without their query part. Values of environment variables that look like passwords or tokens, and passwords typed while recording, are replaced. Still read a report before sending it: page text and the screenshot can show private data. The report does not mention `trace.zip`, because a trace can hold cookies and everything that was typed.
+
+Website errors come from the Playwright trace, which the supplied configuration keeps for failed tests. With `trace: 'off'` the reason comes from the test error alone.
+
 ## Earlier recorder documentation
 
 The following documentation came with the v1.2 input archive and describes its existing workflows. Historical validation results are not v2 release evidence.
