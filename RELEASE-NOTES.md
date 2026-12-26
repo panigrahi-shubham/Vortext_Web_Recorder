@@ -1,5 +1,9 @@
 # Unreleased
 
+- **Fix this step.** After a failed run, one click opens the recorded step that failed.
+- **Things to check** before saving: missing checks, popups, weak locators, clicks on a point and unknown passwords.
+- **Undo** for a deleted step.
+- **Run saved test** works for tests with a login: it uses the passwords typed in this session. Before, it typed the text `<password>`. Passwords are still never saved.
 - **Skip if not shown.** Tick it on a click that closes a popup: the test waits up to 3 seconds for the element, then goes on without the step.
 - **Suggest better locator.** Up to three locators for one step, each tested on the live page. The rules come first; AI help (Groq, Claude Code or Codex) is off by default and set in `.env`. `vortex-qa init` now adds `.env` to the project's `.gitignore`.
 - **Why it failed.** After a failed run the panel and `vortex-qa run` say in plain words what went wrong, at which step, with the screenshot and the website's own errors. **Copy bug report** copies a ready report. Works for tests saved earlier. See "Why it failed" in the README.

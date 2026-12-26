@@ -17,7 +17,11 @@ import { learn, type Model } from '../suggest/next-step';
 import { discoverModules, moduleDirectory } from '../framework/modules';
 import { EditedFilesError, flowsInFolder, frameworkPreview, hostOf, listRecordings, openRecording, recordingDestination, savedFlows, saveRecording, updateRecording, type SavedRecording } from '../framework/saving';
 import { runTests } from '../framework/runner';
-import type { Why } from '../framework/why';
+import { secretValues, type Why } from '../framework/why';
+import { buildModel, stepLabels } from '../codegen/model';
+import { envVarName } from '../codegen/naming';
+import { reviewSteps, type Issue } from '../suggest/review';
+import { redact } from '../ai/assistant';
 import { AiAssistant, AiError, buildPreview, type AiTask, type Provider, type AiStatus } from '../ai/assistant';
 
 export interface PanelOptions {
@@ -47,7 +51,7 @@ export interface Panel {
   close(): Promise<void>;
 }
 
-export interface RunState { running: boolean; code: number | null; output: string; why?: Why[] }
+export interface RunState { running: boolean; code: number | null; output: string; why?: (Why & { /** the steps in the panel that failed, when they are still known */ stepIds?: string[] })[] }
 
 export interface PanelState {
   ai: AiStatus;
@@ -67,6 +71,7 @@ export interface PanelState {
   lastSave: { at: number; report: string } | null;
   clickStyle: string;
   guessing: { on: boolean; guesses: Guess[] };
+  review: Issue[];
 }
 
 const PUBLIC = path.join(__dirname, 'public', 'index.html');
@@ -104,6 +109,21 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
   };
   const guesser = new Guesser(session, model, () => broadcast());
   let run: RunState = { running: false, code: null, output: '' };
+  // The steps of the saved test as its numbered comments, so that a failure can point at the step in the panel.
+  let savedLabels: { file: string; labels: ReturnType<typeof stepLabels> } | null = null;
+  const rememberLabels = () => { savedLabels = savedFile ? { file: savedFile, labels: stepLabels(session.steps, gen) } : null; };
+  /** Passwords are never saved. A run started here gets the ones typed in this session; `missing` have no value at all. */
+  const secretsForRun = () => {
+    const env: Record<string, string> = {};
+    const missing: { name: string; stepId: string }[] = [];
+    for (const [key, step] of buildModel(session.steps, gen).secretSteps) {
+      const name = envVarName(key);
+      if (process.env[name]) continue;
+      if (step.value) env[name] = step.value;
+      else missing.push({ name, stepId: step.id });
+    }
+    return { env, missing };
+  };
   const api = { gen, userNamed: false } as Panel;
   const log = opts.log ?? (() => {});
   const debugDirectory = opts.frameworkRoot ? path.join(opts.frameworkRoot, '.tmp', 'recorder-debug') : path.join(opts.outDir, 'assets');
@@ -122,8 +142,10 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     const url = page && !page.isClosed() ? page.url() : '';
     let genFiles: GeneratedFile[] = [];
     let genError: string | null = null;
+    let review: Issue[] = [];
     try {
       genFiles = files();
+      review = reviewSteps(session.steps, secretsForRun().missing);
     } catch (e) {
       genError = e instanceof Error ? e.message : String(e);
     }
@@ -145,6 +167,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       lastSave,
       clickStyle: session.defaultClickStyle,
       guessing: { on: guesser.on, guesses: guesser.guesses },
+      review,
     };
   };
 
@@ -166,6 +189,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       // from now on, saving again updates this test
       const now = openRecording(opts.frameworkRoot, selectedModule, slug(gen.flowName));
       opened = { module: now.module, name: now.name, savedAt: now.recording.savedAt, editedFiles: now.editedFiles };
+      rememberLabels();
       refreshRecordings();
     } else entries = saveFiles([...files(), recordingFile(session.steps, gen)], opts.outDir, { overwrite: opts.overwrite, cwd: opts.cwd });
     lastSave = { at: Date.now(), report: formatSaveReport(entries) };
@@ -188,6 +212,8 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     codeEdits.clear();
     savedFile = fs.existsSync(found.file) ? found.file : null;
     opened = { module: found.module, name, savedAt: found.recording.savedAt, editedFiles: found.editedFiles };
+    rememberLabels();
+    run.why?.forEach((w) => { delete w.stepIds; }); // the list shows other steps now
     broadcast();
   };
 
@@ -297,6 +323,8 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
         await session.useLocator(useLocator[1], Number(body.index));
         return json(res, 200, state());
       }
+      const restore = /^\/api\/step\/([\w-]+)\/restore$/.exec(p);
+      if (restore && req.method === 'POST') return json(res, session.restoreStep(restore[1]) ? 200 : 404, state());
       const stepMatch = /^\/api\/step\/([\w-]+)(\/move)?$/.exec(p);
       if (stepMatch && req.method === 'DELETE') return json(res, session.deleteStep(stepMatch[1]) ? 200 : 404, state());
       if (stepMatch && stepMatch[2]) return json(res, session.moveStep(stepMatch[1], Number(body.to)) ? 200 : 404, state());
@@ -374,9 +402,20 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
           if (run.running) throw new Error('A test run is already active.');
           run = { running: true, code: null, output: '' };
           const append = (s: string) => { run.output = (run.output + s).slice(-40000); broadcast(); };
-          void runTests(opts.frameworkRoot, { file: savedFile }, append, knownSecrets()).then(result => {
+          const saved = savedLabels?.file === savedFile ? savedLabels : null;
+          const secrets = knownSecrets();
+          const elements = new Map(session.steps.map((s) => [s.id, s.target?.code.replace(/^page\./, '')]));
+          void runTests(opts.frameworkRoot, { file: savedFile }, append, secrets, secretsForRun().env).then(result => {
             run.code = result.code;
-            run.why = result.why;
+            const same = saved && savedLabels?.file === saved.file; // no other test was opened meanwhile
+            run.why = result.why?.map((w) => {
+              // a comment changed by hand matches no step, and then nothing is claimed
+              const group = same ? saved.labels.find((l) => redact(l.label, [...secretValues(), ...secrets]) === w.step)?.ids : undefined;
+              if (!group) return w;
+              // one comment can stand for several steps: the error names the element
+              const named = group.filter((id) => { const code = elements.get(id); return code && w.error.includes(code); });
+              return { ...w, stepIds: named.length === 1 ? named : group };
+            });
             run.output = result.output.slice(-40000) + (result.runId ? `\nRun saved: ${result.runId}\nView runs: vortex-qa history` : '');
           }).catch(e => { run.code = 1; run.output = e.message; }).finally(() => { run.running = false; broadcast(); });
           broadcast();

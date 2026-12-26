@@ -116,6 +116,8 @@ After a failed run, the panel shows the most likely reason, the step, expected a
 - **The test's fault:** for example, the element is not there, several elements match, a popup covers it, the button is disabled, or a value differs.
 - If the cause is not clear, it says so and shows the original error.
 
+**Fix this step** opens the recorded step that failed and marks it red. Change it, save, and run the test again. The button is missing when the test was edited by hand or another test was opened, because then the step is not certain.
+
 **Copy bug report** copies the title, steps up to the failure, expected and actual result, website errors and details of the run. The same text is saved as `bug-report-1.txt` (one file per failed test) in `reports/history/<run-id>/`, next to `why.json`.
 
 Web addresses are written without their query part. Values of environment variables that look like passwords or tokens, and passwords typed while recording, are replaced. Still read a report before sending it: page text and the screenshot can show private data. The report does not mention `trace.zip`, because a trace can hold cookies and everything that was typed.
@@ -201,7 +203,7 @@ To edit a saved spec, open its path in your editor, for example:
 notepad tests/my-product/verify-add-product/specs/verify-add-product.spec.ts
 ```
 
-**Run saved test** executes the last saved file, including manual edits. It does not execute later unsaved recording changes. Saving again under the same name updates the test; choose a new test name to keep both versions.
+**Run saved test** executes the last saved file, including manual edits. It uses the passwords you typed while recording. They stay in memory and are never written to a file, so set the TEST_* variables to run the test anywhere else, or after you restart the recorder. **Run saved test** does not execute later unsaved recording changes. Saving again under the same name updates the test; choose a new test name to keep both versions.
 
 ## Reopen and change a saved test
 
@@ -232,6 +234,12 @@ What it does not do:
 - Uploads and drags are not suggested.
 
 Everything runs on your computer, without AI and without a network request. Clear **Suggest next steps** to turn it off until you restart the recorder. More saved tests give better suggestions.
+
+## Things to check before saving
+
+When a recording has a weak spot, **things to check** appears next to **Save files**. It names the step and what can go wrong: no checks, nothing checked after the last step, a button that looks like a popup, a weak locator, a click on a point, or a password that is not known. **Go to step** opens the step. It is advice only, and you can always save.
+
+A deleted step can be brought back: press **Undo** in the message that appears.
 
 ## Skip if not shown
 

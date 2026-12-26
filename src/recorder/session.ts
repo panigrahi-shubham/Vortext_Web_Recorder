@@ -816,6 +816,7 @@ export class RecorderSession extends EventEmitter {
     this.replayed.clear();
     this.recordedSinceLoad.clear();
     this.recordedOn.clear(); // the ids of the saved steps start again at 1
+    this.deleted = null;
     this.stoppedAt = null;
     this.contextReady = false;
     for (const p of this.pages) this.knownUrl.delete(p); // this tab is not part of the test: do not record where it goes
@@ -1067,7 +1068,21 @@ export class RecorderSession extends EventEmitter {
   deleteStep(id: string): boolean {
     const i = this.steps.findIndex((s) => s.id === id);
     if (i < 0) return false;
+    this.deleted = { step: this.steps[i], index: i, after: this.steps[i - 1]?.id };
     this.steps.splice(i, 1);
+    this.emitUpdate();
+    return true;
+  }
+
+  private deleted: { step: Step; index: number; after?: string } | null = null;
+
+  /** Put the step that was deleted last back where it was. */
+  restoreStep(id: string): boolean {
+    const d = this.deleted;
+    if (d?.step.id !== id) return false;
+    this.deleted = null;
+    const before = this.steps.findIndex((s) => s.id === d.after);
+    this.steps.splice(before < 0 ? Math.min(d.index, this.steps.length) : before + 1, 0, d.step);
     this.emitUpdate();
     return true;
   }

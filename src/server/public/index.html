@@ -85,6 +85,8 @@
   #trace .live { fill: var(--pen); }
   .card { position: relative; margin-left: 60px; padding: 8px 12px 9px 0; border-bottom: 1px solid var(--rule); }
   .card.dragging { opacity: .4; }
+  .card.failed { box-shadow: -4px 0 0 var(--weak); }
+  .card.failed .top::after { content: "Failed in the last run"; color: var(--weak); font-size: 13px; flex: none; }
   .card.over { box-shadow: 0 -2px 0 var(--act); }
   .card .top { display: flex; gap: 6px; align-items: baseline; }
   .num { font-family: var(--din); font-weight: 600; color: var(--soft); min-width: 22px; text-align: right; user-select: none; }
@@ -180,8 +182,16 @@
   .why p, .why ul { margin: 0; }
   .why ul { padding-left: 18px; font-size: 12px; }
   .why img { width: 200px; max-height: 130px; object-fit: cover; object-position: top; border: 1px solid var(--rule); display: block; }
+  #runPanel.small #why, #runPanel.small #runDetails, #runPanel:not(.small) #runMore { display: none; }
   #runDetails summary { padding: 0 16px 10px; color: var(--soft); cursor: pointer; }
   @media (max-width: 640px) { .why { flex-direction: column; } }
+  #review { flex: none; background: var(--sheet); border-top: 1px solid var(--rule); max-height: 40vh; overflow: auto; }
+  #review .bar { padding: 8px 16px; }
+  #reviewList { list-style: none; margin: 0; padding: 0 16px 8px; }
+  #reviewList li { display: flex; gap: 6px 14px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--rule); }
+  #reviewList span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #reviewList button { flex: none; }
+  #toast button { margin-left: 12px; color: inherit; background: none; border-color: currentColor; }
   footer { flex: none; background: var(--sheet); border-top: 1px solid var(--rule); padding: 10px 16px; display: flex; gap: 10px; align-items: center; }
   #saveState { flex: 1; min-width: 0; display: grid; }
   #saveState span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -285,9 +295,11 @@
     </details>
   </section>
 </main>
-<section id="runPanel" aria-labelledby="runTitle" hidden><div class="bar"><h2 id="runTitle" role="status"></h2><span class="grow"></span><button id="runHide">Hide</button></div><div id="why" tabindex="0" aria-label="Why it failed" hidden></div><details id="runDetails" open><summary>Technical details</summary><pre id="runOutput" tabindex="0"></pre></details></section>
+<section id="runPanel" aria-labelledby="runTitle" hidden><div class="bar"><h2 id="runTitle" role="status"></h2><span class="grow"></span><button id="runMore">Show the reason</button><button id="runHide">Hide</button></div><div id="why" tabindex="0" aria-label="Why it failed" hidden></div><details id="runDetails" open><summary>Technical details</summary><pre id="runOutput" tabindex="0"></pre></details></section>
+<section id="review" aria-labelledby="reviewTitle" hidden><div class="bar"><h2 id="reviewTitle">Things to check</h2><span class="soft optional">Advice only. You can save without it.</span><span class="grow"></span><button id="reviewHide">Hide</button></div><ul id="reviewList"></ul></section>
 <footer>
   <div id="saveState"><span id="saveInfo"></span><span id="savedPath" class="soft"></span></div>
+  <button id="reviewOpen" aria-expanded="false" aria-controls="review" hidden></button>
   <button id="save" class="primary">Save files</button><button id="runSaved" hidden>Run saved test</button>
 </footer>
 <div id="toast" role="status"></div>
@@ -320,6 +332,13 @@
     t.style.display = 'block';
     clearTimeout(toast.timer);
     toast.timer = setTimeout(function () { t.style.display = 'none'; }, ms || 4000);
+  }
+  function toastUndo(msg, undo) {
+    toast(msg, 8000);
+    var b = document.createElement('button');
+    b.textContent = 'Undo';
+    b.onclick = function () { $('toast').style.display = 'none'; undo(); };
+    $('toast').appendChild(b);
   }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function color(score) { return score >= 75 ? 'strong' : score >= 45 ? 'fair' : 'weak'; }
@@ -458,6 +477,37 @@
     card.querySelector('.title').setAttribute('aria-expanded', String(open));
   }
 
+  // ---- the failed step of the last run, and things to check before saving
+  function failedSteps() {
+    var run = S.framework && S.framework.run;
+    return run && !run.running && run.why ? run.why.reduce(function (all, w) { return all.concat(w.stepIds || []); }, []) : [];
+  }
+  function goToStep(id) {
+    var step = S.steps.filter(function (s) { return s.id === id; })[0];
+    if (!step) return toast('This step was deleted or moved to another test.');
+    toggled[id] = true;
+    showView('steps');
+    renderSteps();
+    var card = Array.prototype.filter.call(document.querySelectorAll('.card'), function (c) { return c.dataset.id === id; })[0];
+    card.scrollIntoView({ block: 'start' });
+    card.querySelector('.title').focus({ preventScroll: true });
+  }
+  var reviewShown = '';
+  function renderReview() {
+    var list = S.review || [], open = $('reviewOpen'), n = list.length;
+    open.hidden = !n;
+    open.textContent = n + (n === 1 ? ' thing to check' : ' things to check');
+    if (!n) $('review').hidden = true;
+    open.setAttribute('aria-expanded', String(!$('review').hidden));
+    var html = list.map(function (x, i) {
+      var at = S.steps.findIndex(function (s) { return s.id === x.stepId; });
+      return '<li><span><b>Step ' + (at + 1) + ':</b> ' + esc(x.message) + '</span>' + (x.fix ? '<button data-fix="' + i + '">' + esc(x.fix.label) + '</button>' : '') + '<button data-goto="' + i + '">Go to step</button></li>';
+    }).join('');
+    if (html === reviewShown) return;
+    reviewShown = html;
+    $('reviewList').innerHTML = html;
+  }
+
   function renderSteps() {
     if (dragId) return; // keep the dragged DOM node alive during incoming state updates
     var box = $('steps');
@@ -491,6 +541,7 @@
         cardCache[s.id] = { key: key, el: card };
         track.insertBefore(card, before);
       } else before = head;
+      card.classList.toggle('failed', failedSteps().indexOf(s.id) >= 0);
       setOpen(card, toggled[s.id] !== undefined ? toggled[s.id] : card === editing || i === S.steps.length - 1);
     });
     var replaying = S.framework && S.framework.replay && S.framework.replay.status === 'running';
@@ -660,7 +711,7 @@
         (w.expected !== undefined && w.actual !== undefined ? '<p>Expected: ' + esc(w.expected) + '<br>Actual: ' + esc(w.actual) + '</p>' : '') +
         '<p>' + esc(w.hint) + '</p>' +
         (w.site.length ? '<p class="soft">Errors from the website during this test:</p><ul>' + w.site.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' : '') +
-        '<div><button class="primary" data-bug="' + i + '">Copy bug report</button></div></div>' +
+        '<div class="row">' + (w.stepIds ? '<button class="primary" data-fixstep="' + esc(w.stepIds[0]) + '">Fix this step</button>' : '') + '<button' + (w.stepIds ? '' : ' class="primary"') + ' data-bug="' + i + '">Copy bug report</button></div></div>' +
         (w.screenshot ? '<a href="/api/run/screenshot?test=' + i + '" target="_blank" title="Open the screenshot"><img src="/api/run/screenshot?test=' + i + '&amp;at=' + encodeURIComponent(w.startedAt) + '" alt="The page when the test failed"></a>' : '') + '</div>';
     }).join('');
     // unchanged results keep their scroll position, and the technical details stay as the user left them
@@ -760,6 +811,7 @@
     });
     $('saveInfo').textContent = fw && !fw.module ? 'Choose a module before saving.' : S.lastSave ? 'Last saved ' + new Date(S.lastSave.at).toLocaleTimeString() : 'Not saved yet.';
     renderSteps();
+    renderReview();
     renderGuesses();
     renderFiles();
   }
@@ -788,7 +840,11 @@
     if (act === 'copyLocator') { var locatorCard=e.target.closest('.card');var step=S.steps.find(function(s){return s.id===locatorCard.dataset.id;});navigator.clipboard.writeText(step.target.code).then(function(){toast('Locator copied');},function(){toast('Clipboard unavailable: select and copy the locator text.');});return; }
     if (act !== 'delete') return;
     var card = e.target.closest('.card');
-    fetch('/api/step/' + card.dataset.id, { method: 'DELETE' });
+    var gone = card.dataset.id, number = S.steps.findIndex(function (s) { return s.id === gone; }) + 1;
+    fetch('/api/step/' + gone, { method: 'DELETE' }).then(function (r) {
+      if (!r.ok) return r.json().then(function (x) { toast(x.error || 'The step could not be deleted.'); });
+      toastUndo('Step ' + number + ' deleted.', function () { post('/api/step/' + gone + '/restore').then(function (x) { if (x.error) toast(x.error); }); });
+    });
   });
   // drag to reorder
   var dragId = null;
@@ -825,10 +881,21 @@
   $('module').onchange = function () { post('/api/module', { module: this.value }).then(function (r) { if(r.error) toast(r.error); }); };
   $('refreshModules').onclick = function () { post('/api/modules').then(function (r) { if(r.error) return toast(r.error); S=r; render(); }); };
   $('why').onclick = function (e) {
+    var f = e.target.closest('[data-fixstep]');
+    if (f) { if (S.steps.some(function (s) { return s.id === f.dataset.fixstep; })) $('runPanel').classList.add('small'); return goToStep(f.dataset.fixstep); }
     var b = e.target.closest('[data-bug]');
     if (!b) return;
     navigator.clipboard.writeText(S.framework.run.why[b.dataset.bug].report).then(function () { toast('Bug report copied. Paste it into your bug tracker, then attach the screenshot.'); }, function () { toast('Copy failed. The same text is saved as bug-report-' + (Number(b.dataset.bug) + 1) + '.txt in the run folder.'); });
   };
+  $('reviewOpen').onclick = function () { $('review').hidden = !$('review').hidden; renderReview(); };
+  $('reviewHide').onclick = function () { $('review').hidden = true; renderReview(); $('reviewOpen').focus(); };
+  $('reviewList').onclick = function (e) {
+    var b = e.target.closest('button'), x = b && S.review[b.dataset.fix || b.dataset.goto];
+    if (!x) return;
+    if (b.dataset.goto) return goToStep(x.stepId);
+    post('/api/step/' + x.stepId, x.fix.patch).then(function (r) { toast(r.error || 'Done. The test goes on if the popup does not appear.'); });
+  };
+  $('runMore').onclick = function () { $('runPanel').classList.remove('small'); $('why').focus(); };
   $('runHide').onclick = function () { runHidden = true; $('runPanel').hidden = true; };
   // narrow windows show one pane: the one chosen, or the one last used while both were visible
   function showView(name) {
@@ -842,7 +909,7 @@
   $('stepsPane').addEventListener('focusin', function () { showView('steps'); });
   $('code').addEventListener('focusin', function () { showView('code'); });
   showView('steps');
-  $('runSaved').onclick = function () { runHidden = false; post('/api/run').then(function (r) { if(r.error) toast(r.error); }); };
+  $('runSaved').onclick = function () { runHidden = false; $('runPanel').classList.remove('small'); post('/api/run').then(function (r) { if(r.error) toast(r.error); }); };
   $('openSaved').onclick = function () {
     var name = $('savedTests').value;
     if (!name) return;

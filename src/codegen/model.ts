@@ -50,6 +50,7 @@ export interface FlowModel {
   blocks: Block[];
   data: Record<string, string>;
   secrets: string[]; // data keys read from env vars
+  secretSteps: Map<string, Step>; // the step that types each of them
   smartHelpers: Set<'clickOrAt' | 'clickAtRatio' | 'copyText' | 'pasteText'>;
   typeImports: Set<'Download' | 'Page'>;
   usesAxe: boolean;
@@ -288,6 +289,7 @@ function valueExpr(ctx: Ctx, s: Step, fieldParam: string): string {
   const key = dataKey(ctx, fieldParam, secret && !ctx.opts.keepSecrets ? '<' + fieldParam + '>' : s.value ?? '');
   if (secret) {
     if (!ctx.model.secrets.includes(key)) ctx.model.secrets.push(key);
+    ctx.model.secretSteps.set(key, s);
     return `process.env.${envVarName(key)} ?? data.${key}`;
   }
   return `data.${key}`;
@@ -437,6 +439,16 @@ export function groupSteps(steps: Step[]): Step[][] {
   return groups;
 }
 
+/** The numbered comments of the test, "3-4. Fill a and fill b", with the steps each one stands for. */
+export function stepLabels(steps: Step[], opts: Pick<GenerateOptions, 'baseURL'>): { label: string; ids: string[] }[] {
+  let n = 0;
+  return groupSteps(steps).map((g) => {
+    const from = n + 1;
+    n += g.length;
+    return { label: `${g.length > 1 ? `${from}-${n}` : from}. ${joinSentence(g.map((s) => describeStep(s, opts.baseURL)))}`, ids: g.map((s) => s.id) };
+  });
+}
+
 export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
   const model: FlowModel = {
     title: opts.flowName,
@@ -447,6 +459,7 @@ export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
     blocks: [],
     data: {},
     secrets: [],
+    secretSteps: new Map(),
     smartHelpers: new Set(),
     typeImports: new Set(),
     usesAxe: false,
@@ -477,15 +490,13 @@ export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
   }
 
   const groups = groupSteps(steps);
-  let stepNo = 0;
+  const labels = stepLabels(steps, opts);
   groups.forEach((g, gi) => {
     const first = g[0];
     const tab = first.page.tab;
     const root = tabVar(ctx, tab);
-    const nums = g.map(() => ++stepNo);
-    const numLabel = nums.length > 1 ? `${nums[0]}-${nums[nums.length - 1]}` : `${nums[0]}`;
     const lines: string[] = [];
-    lines.push(`// ${numLabel}. ${joinSentence(g.map((s) => describeStep(s, opts.baseURL)))}`);
+    lines.push(`// ${labels[gi].label}`);
     for (const s of g) if (s.comment) lines.push(`// note: ${s.comment}`);
     let title = g.length > 1 && g.every((x) => FIELD_KINDS.has(x.kind)) ? `${describeStep(first, opts.baseURL)} and ${g.length - 1} more` : describeStep(g[g.length - 1], opts.baseURL);
 

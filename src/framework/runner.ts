@@ -114,8 +114,8 @@ function explainRun(root: string, id: string, output: string, secrets: string[])
   } catch { return []; }
 }
 
-/** Serialize framework runs across terminals and panel requests. `secrets` never appear in explanations. */
-export async function runTests(root: string, selection: RunSelection, output?: (text: string) => void, secrets: string[] = []): Promise<RunResult> {
+/** Serialize framework runs across terminals and panel requests. `secrets` never appear in explanations. `env` is for this run only. */
+export async function runTests(root: string, selection: RunSelection, output?: (text: string) => void, secrets: string[] = [], env: NodeJS.ProcessEnv = {}): Promise<RunResult> {
   const args = selectionArgs(root, selection);
   const lockFile = path.join(root, '.framework-run.lock');
   const fd = acquireLock(lockFile);
@@ -135,7 +135,7 @@ export async function runTests(root: string, selection: RunSelection, output?: (
     const record = beginRun(root, selection);
     let result: RunResult;
     try {
-      result = await child(root, [...args, ...(selection.headed ? ['--headed'] : [])], output, { VORTEX_REPORT_DIR: runDirectory(root, record.id) });
+      result = await child(root, [...args, ...(selection.headed ? ['--headed'] : [])], output, { ...env, VORTEX_REPORT_DIR: runDirectory(root, record.id) });
     } catch (error) {
       finishRun(root, record, 1, error instanceof Error ? error.message : String(error));
       throw error;
