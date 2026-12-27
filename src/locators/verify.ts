@@ -59,7 +59,8 @@ export async function frameSelectors(frame: Frame): Promise<string[]> {
   return chain;
 }
 
-async function verifyOne(frame: Frame, c: Candidate, handle: JSHandle | null): Promise<{ cand: Candidate; v: Verification }> {
+/** Does this locator match exactly one element, and is it `handle`? */
+export async function verifyOne(frame: Frame, c: Candidate, handle: JSHandle | null): Promise<{ cand: Candidate; v: Verification }> {
   try {
     const nthPart = c.chain.parts[c.chain.parts.length - 1];
     if (nthPart && nthPart.kind === 'nth' && nthPart.index === NTH_TO_COMPUTE) {

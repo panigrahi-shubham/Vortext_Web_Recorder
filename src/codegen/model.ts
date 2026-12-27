@@ -3,7 +3,7 @@
 import { regexLiteral, q, renderChain, renderChainWithParam } from '../locators/render';
 import { routePattern } from '../suggest/suggest';
 import type { Assertion, GenerateOptions, Step, TargetRef } from '../types';
-import { camelCase, humanize, RESERVED, uniqueName } from './format';
+import { camelCase, humanize, indent, RESERVED, uniqueName } from './format';
 import { clickMethodName, envVarName, pageClassName, paramName, propName, scopedParamName, slug } from './naming';
 
 export interface PropDef {
@@ -50,9 +50,11 @@ export interface FlowModel {
   blocks: Block[];
   data: Record<string, string>;
   secrets: string[]; // data keys read from env vars
+  secretSteps: Map<string, Step>; // the step that types each of them
   smartHelpers: Set<'clickOrAt' | 'clickAtRatio' | 'copyText' | 'pasteText'>;
   typeImports: Set<'Download' | 'Page'>;
   usesAxe: boolean;
+  usesOptional: boolean; // some step has "Skip if not shown"
   assets: string[];
   viewport: { width: number; height: number };
   storageState?: string;
@@ -62,6 +64,12 @@ export interface FlowModel {
 const FIELD_KINDS = new Set(['fill', 'select', 'check', 'uncheck', 'upload']);
 const CLICK_KINDS = new Set(['click', 'dblclick', 'rightclick']);
 const ASSERT_KINDS = new Set(['assert', 'waitVisible', 'waitHidden']);
+
+/** "Skip if not shown" needs an element to look for, and a click whose result no later step holds on to. */
+export function canBeOptional(s: Step): boolean {
+  return (CLICK_KINDS.has(s.kind) || s.kind === 'check' || s.kind === 'uncheck') && !!s.target && s.target.kind !== 'coords' && s.clickStyle !== 'coords' && !s.popup && !s.download;
+}
+export const isOptional = (s: Step): boolean => !!s.optional && canBeOptional(s);
 
 function relUrl(url: string, baseURL?: string): string {
   if (baseURL && url.startsWith(baseURL.replace(/\/$/, ''))) {
@@ -78,6 +86,7 @@ export function joinSentence(parts: string[]): string {
 }
 
 export function describeStep(s: Step, baseURL?: string): string {
+  if (isOptional(s)) return `${describeStep({ ...s, optional: undefined }, baseURL)}, if it is shown`;
   const t = s.target;
   const what = t ? t.describe + (t.anchor ? ` in "${t.anchor}"` : '') : 'page';
   if (s.modifiers?.length && CLICK_KINDS.has(s.kind)) {
@@ -280,6 +289,7 @@ function valueExpr(ctx: Ctx, s: Step, fieldParam: string): string {
   const key = dataKey(ctx, fieldParam, secret && !ctx.opts.keepSecrets ? '<' + fieldParam + '>' : s.value ?? '');
   if (secret) {
     if (!ctx.model.secrets.includes(key)) ctx.model.secrets.push(key);
+    ctx.model.secretSteps.set(key, s);
     return `process.env.${envVarName(key)} ?? data.${key}`;
   }
   return `data.${key}`;
@@ -419,7 +429,7 @@ export function groupSteps(steps: Step[]): Step[][] {
     cur = [];
   };
   for (const s of steps) {
-    const special = s.kind === 'goto' || ASSERT_KINDS.has(s.kind) || !!s.dialog || !!s.popup || !!s.download;
+    const special = s.kind === 'goto' || ASSERT_KINDS.has(s.kind) || !!s.dialog || !!s.popup || !!s.download || isOptional(s);
     if (cur.length && (special || routeKey(cur[0]) !== routeKey(s) || cur[0].page.tab !== s.page.tab || !FIELD_KINDS.has(cur[cur.length - 1].kind))) flush();
     cur.push(s);
     const ends = special || !FIELD_KINDS.has(s.kind) || s.suggestions.some((x) => x.accepted) || (s.kind === 'press');
@@ -427,6 +437,16 @@ export function groupSteps(steps: Step[]): Step[][] {
   }
   flush();
   return groups;
+}
+
+/** The numbered comments of the test, "3-4. Fill a and fill b", with the steps each one stands for. */
+export function stepLabels(steps: Step[], opts: Pick<GenerateOptions, 'baseURL'>): { label: string; ids: string[] }[] {
+  let n = 0;
+  return groupSteps(steps).map((g) => {
+    const from = n + 1;
+    n += g.length;
+    return { label: `${g.length > 1 ? `${from}-${n}` : from}. ${joinSentence(g.map((s) => describeStep(s, opts.baseURL)))}`, ids: g.map((s) => s.id) };
+  });
 }
 
 export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
@@ -439,9 +459,11 @@ export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
     blocks: [],
     data: {},
     secrets: [],
+    secretSteps: new Map(),
     smartHelpers: new Set(),
     typeImports: new Set(),
     usesAxe: false,
+    usesOptional: false,
     assets: [],
     viewport: opts.viewport,
     storageState: opts.storageState,
@@ -468,15 +490,13 @@ export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
   }
 
   const groups = groupSteps(steps);
-  let stepNo = 0;
+  const labels = stepLabels(steps, opts);
   groups.forEach((g, gi) => {
     const first = g[0];
     const tab = first.page.tab;
     const root = tabVar(ctx, tab);
-    const nums = g.map(() => ++stepNo);
-    const numLabel = nums.length > 1 ? `${nums[0]}-${nums[nums.length - 1]}` : `${nums[0]}`;
     const lines: string[] = [];
-    lines.push(`// ${numLabel}. ${joinSentence(g.map((s) => describeStep(s, opts.baseURL)))}`);
+    lines.push(`// ${labels[gi].label}`);
     for (const s of g) if (s.comment) lines.push(`// note: ${s.comment}`);
     let title = g.length > 1 && g.every((x) => FIELD_KINDS.has(x.kind)) ? `${describeStep(first, opts.baseURL)} and ${g.length - 1} more` : describeStep(g[g.length - 1], opts.baseURL);
 
@@ -510,6 +530,13 @@ export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
     }
 
     // ----- actions
+    const optional = isOptional(first); // always a group of its own
+    const bodyStart = lines.length;
+    let shownExpr: string | null = null;
+    if (optional) {
+      shownExpr = specRef(ctx, first.target!, first.page.url, tab, lines);
+      ctx.provenVisible.add(shownExpr); // the test just looked: no second check
+    }
     if (opts.style === 'flat') {
       for (const s of g) {
         const ref = (t: TargetRef) => renderChain(t.chain, root);
@@ -525,7 +552,7 @@ export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
       const v = instanceVar(ctx, cls, tab, lines);
       // first action target of a page: used by expectLoaded()
       const firstTarget = first.target && first.target.kind !== 'coords' ? prop(cls, first.target) : null;
-      if (!cls.loadedProp && firstTarget && !firstTarget.param) cls.loadedProp = firstTarget;
+      if (!optional && !cls.loadedProp && firstTarget && !firstTarget.param) cls.loadedProp = firstTarget;
       const params: string[] = [];
         const paramTypes: Record<string, string> = {};
       const args: string[] = [];
@@ -610,6 +637,13 @@ export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
       title = humanize(m.name) + (args.length && args.every((a) => a.startsWith("'")) ? ` (${args.map((a) => a.slice(1, -1)).join(', ')})` : '');
       for (const s of g) lines.push(...postAssertLines(ctx, s, tab, lines));
     }
+    if (shownExpr) {
+      model.usesOptional = true;
+      ctx.provenVisible.clear(); // nothing is proven when the step was skipped
+      const inner = lines.splice(bodyStart);
+      const declares = (l: string) => /^const \w+ = new \w+\(/.test(l); // later steps use these too
+      lines.push(...inner.filter(declares), `if (await isShown(${shownExpr})) {`, ...indent(inner.filter((l) => !declares(l)), 2), '}');
+    }
 
     // entering a new page next? check it loaded (POM only)
     const next = groups[gi + 1]?.[0];
@@ -620,7 +654,7 @@ export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
       if (changedRoute) {
         const ncls = classFor(ctx, next.page.url, next.page.heading);
         const nv = instanceVar(ctx, ncls, nextTab, lines);
-        if (next.target && next.target.kind !== 'coords' && !ASSERT_KINDS.has(next.kind)) {
+        if (next.target && next.target.kind !== 'coords' && !ASSERT_KINDS.has(next.kind) && !isOptional(next)) {
           const p = prop(ncls, next.target);
           if (!ncls.loadedProp && !p.param) ncls.loadedProp = p;
         }

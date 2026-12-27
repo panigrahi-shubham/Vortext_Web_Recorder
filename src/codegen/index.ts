@@ -1,7 +1,7 @@
 // Entry point: steps -> generated files (spec, page objects, fixtures, helpers).
 import type { GeneratedFile, GenerateOptions, Step } from '../types';
 import { buildModel, type FlowModel } from './model';
-import { renderPageClass, SMART_TS } from './pageObjects';
+import { OPTIONAL_TS, renderPageClass, SMART_TS } from './pageObjects';
 import { renderSpec } from './spec';
 import { words } from './format';
 
@@ -24,6 +24,7 @@ export function generate(steps: Step[], opts: GenerateOptions): { files: Generat
   if (opts.style === 'pom') for (const cls of model.classes) files.push({ path: `pages/${cls.name}.ts`, content: renderPageClass(cls, model) });
   if (Object.keys(model.data).length) files.push({ path: `fixtures/${model.slug}.data.json`, content: JSON.stringify(model.data, null, 2) + '\n' });
   if (model.smartHelpers.size) files.push({ path: 'utils/smart.ts', content: SMART_TS });
+  if (model.usesOptional) files.push({ path: 'utils/optional.ts', content: OPTIONAL_TS });
   for (const a of model.assets) files.push({ path: `assets/${a}`, content: `placeholder for ${a}: replace with a real file\n` });
   return { files, model };
 }

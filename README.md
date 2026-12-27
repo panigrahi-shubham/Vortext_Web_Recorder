@@ -107,6 +107,23 @@ Configurations that ignore this variable retain status and console output in his
 
 The Chrome extension is included in the coordinated V3 release; this milestone changes the npm recorder's reporting workflow, with the extension's locator behavior preserved.
 
+
+### Why it failed
+
+After a failed run, the panel shows the most likely reason, the step, expected and actual values, a screenshot, and what to do next. `vortex-qa run` prints the same. The full Playwright output stays under **Technical details**.
+
+- **The website's fault:** a server error, a missing page or a JavaScript error is named as the reason only if it came from the tested site itself and happened after the last action before the failure. Other errors, such as from adverts or earlier in the test, are listed but not blamed.
+- **The test's fault:** for example, the element is not there, several elements match, a popup covers it, the button is disabled, or a value differs.
+- If the cause is not clear, it says so and shows the original error.
+
+**Fix this step** opens the recorded step that failed and marks it red. Change it, save, and run the test again. The button is missing when the test was edited by hand or another test was opened, because then the step is not certain.
+
+**Copy bug report** copies the title, steps up to the failure, expected and actual result, website errors and details of the run. The same text is saved as `bug-report-1.txt` (one file per failed test) in `reports/history/<run-id>/`, next to `why.json`.
+
+Web addresses are written without their query part. Values of environment variables that look like passwords or tokens, and passwords typed while recording, are replaced. Still read a report before sending it: page text and the screenshot can show private data. The report does not mention `trace.zip`, because a trace can hold cookies and everything that was typed.
+
+Website errors come from the Playwright trace, which the supplied configuration keeps for failed tests. With `trace: 'off'` the reason comes from the test error alone.
+
 ## Earlier recorder documentation
 
 The following documentation came with the v1.2 input archive and describes its existing workflows. Historical validation results are not v2 release evidence.
@@ -186,7 +203,7 @@ To edit a saved spec, open its path in your editor, for example:
 notepad tests/my-product/verify-add-product/specs/verify-add-product.spec.ts
 ```
 
-**Run saved test** executes the last saved file, including manual edits. It does not execute later unsaved recording changes. Saving again under the same name updates the test; choose a new test name to keep both versions.
+**Run saved test** executes the last saved file, including manual edits. It uses the passwords you typed while recording. They stay in memory and are never written to a file, so set the TEST_* variables to run the test anywhere else, or after you restart the recorder. **Run saved test** does not execute later unsaved recording changes. Saving again under the same name updates the test; choose a new test name to keep both versions.
 
 ## Reopen and change a saved test
 
@@ -197,6 +214,59 @@ notepad tests/my-product/verify-add-product/specs/verify-add-product.spec.ts
 5. Click **Save files**. The same test is updated. If you edited any of its files by hand, the panel names them and asks before replacing them.
 
 The replay does not evaluate assertions; use **Run saved test** for that. Every update first copies the previous version to `.tmp/recording-backups/<module>/<test>/`. Those copies are not removed automatically.
+
+## Suggested next steps
+
+While you record, **Probably next** at the bottom of the step list shows up to three likely next steps. Click one, or press **1**, **2** or **3** while the panel is in front. The recorder does the step in the browser and records it like any other step, with its locator and suggested checks. Point at a suggestion to see the element outlined in the website.
+
+Each suggestion says why it is there:
+
+- **Came next in 2 of 3 saved tests**: your saved tests did this after the same steps. The recorder reads saved tests of the same site, and all tests of the module you chose.
+- **Used on this page in 2 saved tests**, **You did this earlier in this test**.
+- **The next empty field**, **The button after the field**, **Fits what you typed**, **Answers the message on the page**: read from the page, so this works before you have any saved test.
+
+What it does not do:
+
+- Nothing happens until you choose a suggestion. Going on by hand is always fine.
+- It offers only elements that are on the page now, and only checks that are true now.
+- Passwords and other secrets are never suggested. You type them again, or leave the box empty if the TEST_* variable is set.
+- Buttons that delete, pay, order or sign out are offered only if a saved test used them. They carry a warning and need a click, not a number key.
+- Uploads and drags are not suggested.
+
+Everything runs on your computer, without AI and without a network request. Clear **Suggest next steps** to turn it off until you restart the recorder. More saved tests give better suggestions.
+
+## Things to check before saving
+
+When a recording has a weak spot, **things to check** appears next to **Save files**. It names the step and what can go wrong: no checks, nothing checked after the last step, a button that looks like a popup, a weak locator, a click on a point, or a password that is not known. **Go to step** opens the step. It is advice only, and you can always save.
+
+A deleted step can be brought back: press **Undo** in the message that appears.
+
+## Skip if not shown
+
+For a popup, a permission question or an offer that does not always appear. On the click that closes it, tick **Skip if not shown**. The test waits up to 3 seconds for the control. If it appears, the step runs; if not, the test goes on without it. It works for steps that use a locator, not for a position on the page. Do not use it for a control that must be there, because the test would no longer notice that it is missing.
+
+## Suggest better locator
+
+Press **Suggest better locator** on a step. Vortex shows up to three locators, best first, with a reason for each. Nothing changes until you choose **Use this**; the old locator stays under **Other locators**.
+
+1. Vortex tries its own rules first. If one gives a steady locator, that is the answer and no AI is asked.
+2. If not, and AI help is on, it asks Groq, then Claude Code, then Codex, and skips any that is not set up.
+3. It tests every suggestion on the live page. A suggestion counts only if it matches exactly one element, the one you recorded. Generated names and long position chains are refused. **What was tried** lists what was refused and why.
+4. If nothing better is found, your locator stays and Vortex says so.
+
+The recorder's browser must show the page of that step. If it has changed so much that Vortex cannot be certain which one you recorded, it asks you to go back or record the step again.
+
+**Turn on AI help.** It is off by default. Create a file named `.env` in your test project (see `.env.example`) and set `VORTEX_LOCATOR_AI=on`.
+
+| Setting | Meaning |
+| --- | --- |
+| `VORTEX_LOCATOR_AI` | `on` or `off` (default) |
+| `VORTEX_LOCATOR_AI_ORDER` | who is asked, in order; default `groq,claude,codex` |
+| `GROQ_API_KEY`, `GROQ_MODEL` | needed for Groq only |
+
+Claude Code and Codex use the login you already have on this computer.
+
+**What is sent.** Only the recorded element, its parent and up to six neighbours, at most 6,000 characters. Phone numbers, emails, codes, tokens, web address queries and everything you typed while recording (from 3 characters) are hidden first. What a field contains is never read. Other text near the element, such as a name or a price, is sent, so keep AI help off for confidential apps. The programs run in an empty folder without tools, and stop after 60 seconds or when you press **Cancel**.
 
 ## Modules
 
@@ -241,7 +311,7 @@ Normal runner exit codes are propagated. A child terminated by a signal returns 
 
 ## Configuration and session reuse
 
-Set environment variables in PowerShell; .env.example is a reference and is not automatically loaded:
+Set environment variables in PowerShell. A `.env` file is read only for [Suggest better locator](#suggest-better-locator):
 
 ```powershell
 $env:BASE_URL = 'https://your-staging-app.example'

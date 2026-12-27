@@ -6,7 +6,7 @@ import { contentHash, loadRecording, recordingFile, type RecordingFile } from '.
 import { saveFiles, type SaveEntry } from '../codegen/save';
 import type { GenerateOptions, GeneratedFile, Step } from '../types';
 import { readTextFile } from '../util/files';
-import { moduleDirectory } from './modules';
+import { discoverModules, moduleDirectory } from './modules';
 import { validateGenerated } from './validate';
 
 export function recordingDestination(root: string, module: string, name: string): string {
@@ -60,6 +60,46 @@ export function listRecordings(root: string, module: string): SavedRecording[] {
     } catch { /* not a readable recording: it cannot be reopened */ }
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Saved tests to learn the next step from, newest first: those of the same site, and all of the
+ * chosen module (the same product is often recorded on localhost, staging and production).
+ */
+export function savedFlows(root: string, module: string, host: string, limit = 200): { name: string; steps: Step[] }[] {
+  const files: { file: string; module: string; at: number }[] = [];
+  for (const m of discoverModules(root)) {
+    const base = moduleDirectory(root, m);
+    for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+      const file = recordingPath(path.join(base, entry.name));
+      const stat = entry.isDirectory() ? fs.statSync(file, { throwIfNoEntry: false }) : undefined;
+      if (stat) files.push({ file, module: m, at: stat.mtimeMs });
+    }
+  }
+  return readFlows(files, (f) => f.module === module, host, limit);
+}
+
+/** The same for recordings kept in one folder (the recorder without a framework project). */
+export function flowsInFolder(directory: string, host: string, limit = 200): { name: string; steps: Step[] }[] {
+  if (!fs.existsSync(directory)) return [];
+  const files = fs.readdirSync(directory).filter((f) => f.endsWith('.recording.json')).map((f) => path.join(directory, f));
+  return readFlows(files.map((file) => ({ file, at: fs.statSync(file).mtimeMs })), () => false, host, limit);
+}
+
+function readFlows<T extends { file: string; at: number }>(files: T[], always: (f: T) => boolean, host: string, limit: number) {
+  const out: { name: string; steps: Step[] }[] = [];
+  for (const f of files.sort((a, b) => b.at - a.at)) {
+    if (out.length >= limit) break;
+    try {
+      const rec = loadRecording(f.file);
+      if (always(f) || hostOf(rec.steps[0]?.page.url) === host) out.push({ name: rec.options.flowName, steps: rec.steps });
+    } catch { /* not a readable recording: nothing to learn from it */ }
+  }
+  return out;
+}
+
+export function hostOf(url: string | undefined): string | null {
+  try { return new URL(url ?? '').host; } catch { return null; }
 }
 
 export interface OpenedRecording {

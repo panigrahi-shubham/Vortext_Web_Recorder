@@ -57,7 +57,8 @@ async function main() {
     const result = await runTests(root, { module: str(args, 'module'), file: str(args, 'file'), title: str(args, 'title'), list: bool(args, 'list'), headed: bool(args, 'headed') }, s => process.stdout.write(s));
     // Execution streams its output; discovery and list results are returned.
     if (bool(args, 'list') || !result.output.includes('Running ')) console.log(result.output);
-    if (result.runId) console.log(`Run saved: ${result.runId}\nView runs: vortex-qa history`);
+    (result.why ?? []).forEach((w, i) => console.log(`\nWhy it failed${w.test ? `: ${w.test}` : ''}\n  ${w.title}.${w.symptom ? ` After that: ${w.symptom}.` : ''}${w.step ? `\n  Step ${w.step}` : ''}\n  ${w.hint}\n  Bug report: ${path.join('reports', 'history', result.runId!, `bug-report-${i + 1}.txt`)}`));
+    if (result.runId) console.log(`\nRun saved: ${result.runId}\nView runs: vortex-qa history`);
     process.exitCode = result.code;
     return;
   }

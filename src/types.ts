@@ -214,6 +214,7 @@ export interface Step {
   assertion?: Assertion;
   page: StepPage;
   preAssert: boolean;
+  optional?: boolean; // "Skip if not shown": for popups that do not always appear
   clickStyle: ClickStyle;
   coords?: { x: number; y: number; vw: number; vh: number };
   modifiers?: ClickModifier[]; // keys held during a click
@@ -244,6 +245,8 @@ export interface SnapElement {
   volatile: VolatileKind | null;
   landmark: boolean;
   leaf?: boolean; // no element children: its text can be asserted exactly
+  form?: string | null; // structural identity of the form it belongs to
+  submit?: boolean; // sends that form
   /** iframe selector chain when the element lives in a child frame. */
   frames?: string[];
   /** Filled by Node for some elements: a verified locator taken in this state. */

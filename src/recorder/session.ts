@@ -4,10 +4,14 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { chromium, firefox, webkit, selectors, type Browser, type BrowserContext, type Dialog, type Download, type Frame, type Page } from 'playwright';
+import { chromium, firefox, webkit, selectors, type Browser, type BrowserContext, type Dialog, type Download, type Frame, type JSHandle, type Page } from 'playwright';
 import { generate } from '../codegen/index';
 import { containerPart } from '../locators/candidates';
 import { describeChain, renderChain, toLocator } from '../locators/render';
+import { canBeOptional, isOptional } from '../codegen/model';
+import { findRecorded, suggestForStep, targetFor, type Recorded, type WebLocator } from '../locator-ai/web';
+import type { SuggestResult } from '../locator-ai/suggest';
+import type { LocatorProvider } from '../locator-ai/types';
 import { envVarName, paramName, propName } from '../codegen/naming';
 import { chooseLocator, frameSelectors, toTargetRef } from '../locators/verify';
 import { diffSnapshots, routePattern, urlRegexSource } from '../suggest/suggest';
@@ -20,6 +24,7 @@ import type {
   ElementDescriptor,
   GeneratedFile,
   GenerateOptions,
+  LocatorChain,
   LocatorChoice,
   RankedCandidate,
   Step,
@@ -75,6 +80,7 @@ export interface StepPatch {
   inputMode?: 'fill' | 'type' | 'append';
   typingDelay?: number;
   preAssert?: boolean;
+  optional?: boolean;
   clickStyle?: ClickStyle;
   suggestion?: { id: string; accepted: boolean };
   dialogAction?: 'accept' | 'dismiss';
@@ -106,6 +112,8 @@ export class RecorderSession extends EventEmitter {
   context!: BrowserContext;
   pages: Page[] = [];
   steps: Step[] = [];
+  private readonly chosen = new WeakMap<LocatorChoice, JSHandle | null>();
+  private readonly recordedOn = new Map<string, JSHandle>(); // step id -> the element itself
   mode: Mode = 'record';
   lastSettle: { ms: number; timedOut: boolean } | null = null;
   lastError: string | null = null;
@@ -347,7 +355,21 @@ export class RecorderSession extends EventEmitter {
   }
 
   private async choose(frame: Frame, d: ElementDescriptor): Promise<LocatorChoice> {
-    return chooseLocator(frame, d, { allowCss: !!this.opts.allowCss });
+    const handles = new Map<number, JSHandle | null>();
+    const choice = await chooseLocator(frame, d, { allowCss: !!this.opts.allowCss, handles });
+    this.chosen.set(choice, handles.get(0) ?? null);
+    return choice;
+  }
+
+  /** Remember which element a step was recorded on. The browser drops it when the page is left. */
+  private remember(step: Step, choice: LocatorChoice | null): void {
+    const handle = choice && this.chosen.get(choice);
+    if (!handle) return;
+    this.recordedOn.set(step.id, handle);
+    if (this.recordedOn.size <= 100) return;
+    const [oldest, old] = this.recordedOn.entries().next().value!;
+    this.recordedOn.delete(oldest);
+    void old.dispose().catch(() => {});
   }
 
   private async withSuppress<T>(frame: Frame, job: () => Promise<T>): Promise<T> {
@@ -373,6 +395,7 @@ export class RecorderSession extends EventEmitter {
       kind = d.inputType === 'radio' || d.role === 'radio' ? 'check' : d.checked ? 'uncheck' : 'check';
     }
     const step = this.newStep(kind, target, this.pageInfo(page, before));
+    this.remember(step, choice);
     step.secret = !!evt.secret;
     if (modifiers.length) step.modifiers = modifiers;
     if (kind === 'fill') {
@@ -547,6 +570,7 @@ export class RecorderSession extends EventEmitter {
       return;
     }
     const step = this.newStep(kind, target, this.pageInfo(page, before));
+    this.remember(step, choice);
     step.alternatives = choice.alternatives.filter((a) => a.usable).slice(0, 5);
     if (kind === 'fill') {
       step.value = evt.value ?? '';
@@ -630,6 +654,7 @@ export class RecorderSession extends EventEmitter {
     const snap = await takeSnapshot(page, frame);
     const choice = await this.choose(frame, evt.target!);
     const step = this.newStep(evt.type as ActionKind, toTargetRef(choice, evt.target!), this.pageInfo(page, snap));
+    this.remember(step, choice);
     step.preAssert = false;
     this.finish(step, page);
   }
@@ -790,6 +815,8 @@ export class RecorderSession extends EventEmitter {
     this.lastError = null;
     this.replayed.clear();
     this.recordedSinceLoad.clear();
+    this.recordedOn.clear(); // the ids of the saved steps start again at 1
+    this.deleted = null;
     this.stoppedAt = null;
     this.contextReady = false;
     for (const p of this.pages) this.knownUrl.delete(p); // this tab is not part of the test: do not record where it goes
@@ -875,6 +902,13 @@ export class RecorderSession extends EventEmitter {
     if (!page || page.isClosed()) throw new Error(`browser tab ${step.page.tab + 1} is not open. The step before it may not have opened it this time.`);
     const target = step.target;
     const timeout = 10000;
+    if (isOptional(step) && !(await toLocator(page, target!.chain).waitFor({ state: 'visible', timeout: 3000 }).then(() => true, (e: Error) => {
+      if (e.name === 'TimeoutError') return false;
+      throw e;
+    }))) {
+      this.replayed.add(step.id); // not shown this time: the saved test skips it too
+      return;
+    }
     if (step.kind === 'goto') await page.goto(step.value ?? step.page.url, { waitUntil: 'domcontentloaded' });
     else if (step.kind === 'waitVisible' || step.kind === 'waitHidden') {
       if (target && target.kind !== 'coords') await toLocator(page, target.chain).waitFor({ state: step.kind === 'waitVisible' ? 'visible' : 'hidden', timeout });
@@ -943,6 +977,66 @@ export class RecorderSession extends EventEmitter {
     return frame;
   }
 
+  // ---------------------------------------------------------------- suggested next steps
+
+  /** Commit what the user typed last; a guess made before that is out of date. */
+  private async readyForGuess(page: Page): Promise<void> {
+    if (this.mode === 'pause') throw new Error('Recording is paused. Choose Record first.');
+    const before = this.steps.length;
+    await this.flushPending();
+    if (this.steps.length !== before) throw new Error('Something was recorded in the meantime. Look at the new suggestions.');
+    if (page.isClosed()) throw new Error('This page was closed.');
+  }
+
+  /** Perform an action on a located element and record it, exactly as if the user did it in the browser. */
+  async perform(page: Page, chain: LocatorChain | null, action: Omit<PageEvent, 'target'>): Promise<void> {
+    await this.readyForGuess(page);
+    let frame = page.mainFrame();
+    let target: ElementDescriptor | null = null;
+    if (chain) {
+      const locator = toLocator(page, chain);
+      if ((await locator.count()) !== 1 || !(await locator.isVisible())) throw new Error('This element is no longer on the page.');
+      await locator.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+      const handle = await locator.elementHandle({ timeout: 3000 });
+      frame = (await handle?.ownerFrame()) ?? frame;
+      const found = await handle!.evaluate((el) => {
+        const hub = (window as unknown as { __tphub: { describe(e: unknown, ancestors: boolean): ElementDescriptor; isSecretField(e: unknown): boolean } }).__tphub;
+        return { target: hub.describe(el, true), secret: hub.isSecretField(el) };
+      });
+      await handle!.dispose();
+      target = found.target;
+      if (action.type === 'fill') action = { ...action, secret: action.secret || found.secret };
+    }
+    const before = this.steps.length;
+    await this.enqueue(page, frame, { ...action, target, applied: false });
+    if (this.steps.length === before) throw new Error(this.lastError ?? 'The step was not recorded.');
+  }
+
+  /** Add a check or a wait without touching the page. */
+  async addCheck(page: Page, kind: 'assert' | 'waitVisible' | 'waitHidden', target: TargetRef | null, assertion?: Assertion): Promise<void> {
+    await this.readyForGuess(page);
+    await this.lock.run(async () => {
+      const step = this.newStep(kind, target, this.pageInfo(page, await takeSnapshot(page)));
+      step.preAssert = false;
+      if (assertion) step.assertion = assertion;
+      this.finish(step, page);
+    });
+  }
+
+  /** Open an address in the page and record it. */
+  async openUrl(page: Page, url: string): Promise<void> {
+    await this.readyForGuess(page);
+    await this.lock.run(async () => {
+      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      const settle = await waitForSettle(page, this.trackers.get(page)!, { quietMs: this.opts.quietMs, timeoutMs: this.opts.settleTimeoutMs });
+      const snap = await takeSnapshot(page);
+      this.lastSnap.set(page, snap);
+      const step = this.newStep('goto', null, this.pageInfo(page, snap));
+      Object.assign(step, { value: url, settleMs: settle.ms, settleTimedOut: settle.timedOut });
+      this.finish(step, page);
+    });
+  }
+
   // ---------------------------------------------------------------- commands (panel and toolbar)
 
   async setMode(mode: Mode): Promise<void> {
@@ -974,7 +1068,21 @@ export class RecorderSession extends EventEmitter {
   deleteStep(id: string): boolean {
     const i = this.steps.findIndex((s) => s.id === id);
     if (i < 0) return false;
+    this.deleted = { step: this.steps[i], index: i, after: this.steps[i - 1]?.id };
     this.steps.splice(i, 1);
+    this.emitUpdate();
+    return true;
+  }
+
+  private deleted: { step: Step; index: number; after?: string } | null = null;
+
+  /** Put the step that was deleted last back where it was. */
+  restoreStep(id: string): boolean {
+    const d = this.deleted;
+    if (d?.step.id !== id) return false;
+    this.deleted = null;
+    const before = this.steps.findIndex((s) => s.id === d.after);
+    this.steps.splice(before < 0 ? Math.min(d.index, this.steps.length) : before + 1, 0, d.step);
     this.emitUpdate();
     return true;
   }
@@ -1000,10 +1108,23 @@ export class RecorderSession extends EventEmitter {
     return true;
   }
 
+  /** "Skip if not shown". The step before may have an accepted check for the popup itself, which would fail without it. */
+  private setOptional(s: Step, on: boolean): void {
+    if (on && !canBeOptional(s)) throw new Error('Skip if not shown needs a click on an element with a locator. A click that opens a tab or downloads a file cannot be skipped.');
+    s.optional = on || undefined;
+    if (!on) return;
+    const before = this.steps[this.steps.indexOf(s) - 1];
+    for (const sug of before?.suggestions ?? []) {
+      const t = sug.assertion.target;
+      if (sug.accepted && t && (t.code === s.target!.code || t.role === 'dialog' || t.role === 'alertdialog')) sug.accepted = false;
+    }
+  }
+
   updateStep(id: string, patch: StepPatch): Step | null {
     const s = this.steps.find((x) => x.id === id);
     if (!s) return null;
     if (patch.preAssert !== undefined) s.preAssert = patch.preAssert;
+    if (patch.optional !== undefined) this.setOptional(s, patch.optional);
     if (patch.clickStyle && (s.coords || patch.clickStyle === 'locator')) s.clickStyle = patch.clickStyle;
     if (patch.suggestion) {
       const sug = s.suggestions.find((x) => x.id === patch.suggestion!.id);
@@ -1025,6 +1146,57 @@ export class RecorderSession extends EventEmitter {
     }
     this.emitUpdate();
     return s;
+  }
+
+  // ---------------------------------------------------------------- suggest better locator
+
+  /** Locators found for a step, until another one is asked about. They never come back from the panel as text. */
+  private found: { stepId: string; at: Recorded; locators: WebLocator[] } | null = null;
+
+  /** Up to 3 locators for a recorded step, each tested on the live page. Changes nothing. */
+  async suggestLocator(id: string, o: { providers: LocatorProvider[] | null; signal?: AbortSignal; timeoutMs?: number }): Promise<SuggestResult<WebLocator>> {
+    const step = this.steps.find((s) => s.id === id);
+    if (!step) throw new Error('This step was deleted.');
+    if (!step.target) throw new Error('This step has no element, so it needs no locator.');
+    if (step.assertion?.type === 'countEquals') throw new Error('This check counts several elements, so its locator must match more than one.');
+    this.found = null;
+    const at = await this.lock.run(() => findRecorded(this.pages[step.page.tab], step, this.recordedOn.get(id)));
+    const result = await suggestForStep({
+      at,
+      step,
+      exclusive: (job) => this.lock.run(job),
+      providers: o.providers,
+      secrets: this.steps.flatMap((s) => [...(s.kind === 'fill' && s.value ? [s.value] : []), ...(s.values ?? []), ...(s.files ?? [])]),
+      allowCss: !!this.opts.allowCss,
+      signal: o.signal,
+      timeoutMs: o.timeoutMs,
+    }).catch((e: Error) => {
+      throw /context was destroyed|detached|closed|navigat/i.test(e.message) ? new Error('The page changed while Vortex was looking. Open the page of this step again, then try again.') : e;
+    });
+    this.found = { stepId: id, at, locators: result.locators };
+    return result;
+  }
+
+  /** Use one of the locators from the last suggestLocator() call for this step. */
+  async useLocator(id: string, index: number): Promise<Step> {
+    const step = this.steps.find((s) => s.id === id);
+    const chosen = this.found?.stepId === id ? this.found.locators[index] : undefined;
+    if (!step?.target || !chosen) throw new Error('Choose "Suggest better locator" again for this step.');
+    const old = step.target;
+    if (old.code === chosen.code && old.kind !== 'coords') return step;
+    if (old.kind === 'coords') {
+      step.target = await this.lock.run(() => targetFor(this.found!.at, chosen.candidate));
+      step.clickStyle = 'locator'; // the point was only used because there was no locator
+    } else {
+      const c = chosen.candidate;
+      step.target = { ...old, chain: c.chain, code: c.code, score: c.score, kind: c.kind, warnings: c.warnings, anchor: c.anchor ?? null, describe: describeChain(c.chain) };
+      const kept: RankedCandidate = { kind: old.kind, chain: old.chain, base: old.score, dynamic: false, warnings: old.warnings, score: old.score, code: old.code, verification: { count: 1, matchesTarget: true }, usable: true, anchor: old.anchor };
+      step.alternatives = [kept, ...(step.alternatives ?? []).filter((a) => a.code !== c.code && a.code !== old.code)].slice(0, 5);
+    }
+    if (step.assertion?.target) step.assertion.target = step.target;
+    step.warnings = [...step.warnings.filter((w) => !old.warnings.includes(w)), ...step.target.warnings];
+    this.emitUpdate();
+    return step;
   }
 
   generateFiles(opts: GenerateOptions): GeneratedFile[] {

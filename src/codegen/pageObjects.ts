@@ -106,3 +106,20 @@ export async function pasteText(page: Page, locator: Locator): Promise<void> {
   await locator.fill(value);
 }
 `;
+
+export const OPTIONAL_TS = `import type { Locator } from '@playwright/test';
+
+/** How long a step marked "Skip if not shown" waits for its element. */
+const WAIT_MS = 3000;
+
+/** True when the element appears in time. Only "it did not appear" counts as false; any other problem fails the test. */
+export async function isShown(locator: Locator, timeout = WAIT_MS): Promise<boolean> {
+  try {
+    await locator.waitFor({ state: 'visible', timeout });
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.name === 'TimeoutError') return false;
+    throw error;
+  }
+}
+`;

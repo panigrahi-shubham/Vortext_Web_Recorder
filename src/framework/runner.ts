@@ -4,9 +4,10 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { EMPTY_SUITE, moduleDirectory } from './modules';
 import { beginRun, finishRun, runDirectory } from './history';
+import { secretValues, whyFailed, type Why } from './why';
 
 export interface RunSelection { module?: string; file?: string; title?: string; list?: boolean; headed?: boolean }
-export interface RunResult { code: number; output: string; runId?: string }
+export interface RunResult { code: number; output: string; runId?: string; why?: Why[] }
 
 export function selectionArgs(root: string, selection: RunSelection): string[] {
   if (selection.module && selection.file) throw new Error('Choose --module or --file, not both.');
@@ -102,8 +103,19 @@ function acquireLock(lockFile: string): number {
   }
 }
 
-/** Serialize framework runs across terminals and panel requests. */
-export async function runTests(root: string, selection: RunSelection, output?: (text: string) => void): Promise<RunResult> {
+/** Explain the failed tests and keep the explanation with the run. Never lets a finished run fail. */
+function explainRun(root: string, id: string, output: string, secrets: string[]): Why[] {
+  try {
+    const directory = runDirectory(root, id);
+    const why = whyFailed(root, directory, output, [...secretValues(), ...secrets]);
+    if (why.length) fs.writeFileSync(path.join(directory, 'why.json'), JSON.stringify(why, null, 2) + '\n');
+    why.forEach((w, i) => fs.writeFileSync(path.join(directory, `bug-report-${i + 1}.txt`), w.report));
+    return why;
+  } catch { return []; }
+}
+
+/** Serialize framework runs across terminals and panel requests. `secrets` never appear in explanations. `env` is for this run only. */
+export async function runTests(root: string, selection: RunSelection, output?: (text: string) => void, secrets: string[] = [], env: NodeJS.ProcessEnv = {}): Promise<RunResult> {
   const args = selectionArgs(root, selection);
   const lockFile = path.join(root, '.framework-run.lock');
   const fd = acquireLock(lockFile);
@@ -123,12 +135,13 @@ export async function runTests(root: string, selection: RunSelection, output?: (
     const record = beginRun(root, selection);
     let result: RunResult;
     try {
-      result = await child(root, [...args, ...(selection.headed ? ['--headed'] : [])], output, { VORTEX_REPORT_DIR: runDirectory(root, record.id) });
+      result = await child(root, [...args, ...(selection.headed ? ['--headed'] : [])], output, { ...env, VORTEX_REPORT_DIR: runDirectory(root, record.id) });
     } catch (error) {
       finishRun(root, record, 1, error instanceof Error ? error.message : String(error));
       throw error;
     }
+    const why = result.code && result.code !== 130 ? explainRun(root, record.id, result.output, secrets) : [];
     finishRun(root, record, result.code, result.output);
-    return { ...result, runId: record.id };
+    return { ...result, runId: record.id, ...(why.length ? { why } : {}) };
   } finally { fs.closeSync(fd); fs.unlinkSync(lockFile); }
 }

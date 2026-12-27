@@ -9,14 +9,25 @@ import { pageClassName, slug } from '../codegen/naming';
 import { formatSaveReport, saveFiles, type SaveEntry } from '../codegen/save';
 import { recordingFile } from '../commands/recording';
 import type { Mode, RecorderSession, ReplayState, StepPatch } from '../recorder/session';
+import { makeProviders, readConfig } from '../locator-ai/config';
+import type { LocatorProvider } from '../locator-ai/types';
 import type { GeneratedFile, GenerateOptions } from '../types';
+import { Guesser, type Guess } from '../recorder/guess';
+import { learn, type Model } from '../suggest/next-step';
 import { discoverModules, moduleDirectory } from '../framework/modules';
-import { EditedFilesError, frameworkPreview, listRecordings, openRecording, recordingDestination, saveRecording, updateRecording, type SavedRecording } from '../framework/saving';
+import { EditedFilesError, flowsInFolder, frameworkPreview, hostOf, listRecordings, openRecording, recordingDestination, savedFlows, saveRecording, updateRecording, type SavedRecording } from '../framework/saving';
 import { runTests } from '../framework/runner';
+import { secretValues, type Why } from '../framework/why';
+import { buildModel, stepLabels } from '../codegen/model';
+import { envVarName } from '../codegen/naming';
+import { reviewSteps, type Issue } from '../suggest/review';
+import { redact } from '../ai/assistant';
 import { AiAssistant, AiError, buildPreview, type AiTask, type Provider, type AiStatus } from '../ai/assistant';
 
 export interface PanelOptions {
   aiAssistant?: AiAssistant; // injectable provider transport for isolated verification
+  locatorProviders?: LocatorProvider[]; // for tests: used instead of the ones chosen in .env
+  locatorTimeoutMs?: number;
   frameworkRoot?: string;
   module?: string;
   port: number;
@@ -40,10 +51,12 @@ export interface Panel {
   close(): Promise<void>;
 }
 
+export interface RunState { running: boolean; code: number | null; output: string; why?: (Why & { /** the steps in the panel that failed, when they are still known */ stepIds?: string[] })[] }
+
 export interface PanelState {
   ai: AiStatus;
   editedFiles: string[];
-  framework?: { modules: string[]; module: string; savedFile: string | null; recordings: SavedRecording[]; opened: { module: string; name: string; editedFiles: string[] } | null; replay: ReplayState | null; run: { running: boolean; code: number | null; output: string } };
+  framework?: { modules: string[]; module: string; savedFile: string | null; recordings: SavedRecording[]; opened: { module: string; name: string; editedFiles: string[] } | null; replay: ReplayState | null; run: RunState };
   status: 'recording' | 'paused' | 'busy';
   mode: Mode;
   url: string;
@@ -57,6 +70,8 @@ export interface PanelState {
   outDir: string;
   lastSave: { at: number; report: string } | null;
   clickStyle: string;
+  guessing: { on: boolean; guesses: Guess[] };
+  review: Issue[];
 }
 
 const PUBLIC = path.join(__dirname, 'public', 'index.html');
@@ -69,6 +84,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
   const gen = { ...opts.gen };
   const codeEdits = new Map<string, string>();
   const ai = opts.aiAssistant ?? new AiAssistant();
+  let locatorSearch: AbortController | null = null; // one at a time
   const knownSecrets = () => session.steps.filter(s => s.secret && s.value).map(s => s.value!);
   let selectedModule = opts.module ?? '';
   let savedFile: string | null = null;
@@ -78,7 +94,36 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     try { recordings = opts.frameworkRoot && selectedModule ? listRecordings(opts.frameworkRoot, selectedModule) : []; } catch { recordings = []; }
   };
   refreshRecordings();
-  let run = { running: false, code: null as number | null, output: '' };
+  // Saved tests are read again only when they may have changed.
+  let learned: { key: string; model: Model } | null = null;
+  const forget = () => { learned = null; };
+  const model = (): Model => {
+    const host = hostOf(session.steps[0]?.page.url) ?? '';
+    const key = `${selectedModule} ${host}`;
+    if (learned?.key !== key) {
+      let flows: Parameters<typeof learn>[0] = [];
+      try { flows = opts.frameworkRoot ? savedFlows(opts.frameworkRoot, selectedModule, host) : flowsInFolder(path.join(opts.outDir, 'recordings'), host); } catch { /* the page alone still gives guesses */ }
+      learned = { key, model: learn(flows) };
+    }
+    return learned.model;
+  };
+  const guesser = new Guesser(session, model, () => broadcast());
+  let run: RunState = { running: false, code: null, output: '' };
+  // The steps of the saved test as its numbered comments, so that a failure can point at the step in the panel.
+  let savedLabels: { file: string; labels: ReturnType<typeof stepLabels> } | null = null;
+  const rememberLabels = () => { savedLabels = savedFile ? { file: savedFile, labels: stepLabels(session.steps, gen) } : null; };
+  /** Passwords are never saved. A run started here gets the ones typed in this session; `missing` have no value at all. */
+  const secretsForRun = () => {
+    const env: Record<string, string> = {};
+    const missing: { name: string; stepId: string }[] = [];
+    for (const [key, step] of buildModel(session.steps, gen).secretSteps) {
+      const name = envVarName(key);
+      if (process.env[name]) continue;
+      if (step.value) env[name] = step.value;
+      else missing.push({ name, stepId: step.id });
+    }
+    return { env, missing };
+  };
   const api = { gen, userNamed: false } as Panel;
   const log = opts.log ?? (() => {});
   const debugDirectory = opts.frameworkRoot ? path.join(opts.frameworkRoot, '.tmp', 'recorder-debug') : path.join(opts.outDir, 'assets');
@@ -97,8 +142,10 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     const url = page && !page.isClosed() ? page.url() : '';
     let genFiles: GeneratedFile[] = [];
     let genError: string | null = null;
+    let review: Issue[] = [];
     try {
       genFiles = files();
+      review = reviewSteps(session.steps, secretsForRun().missing);
     } catch (e) {
       genError = e instanceof Error ? e.message : String(e);
     }
@@ -119,6 +166,8 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       outDir: opts.frameworkRoot && selectedModule ? (() => { try { return recordingDestination(opts.frameworkRoot!, selectedModule, gen.flowName); } catch { return opts.outDir; } })() : path.resolve(opts.outDir),
       lastSave,
       clickStyle: session.defaultClickStyle,
+      guessing: { on: guesser.on, guesses: guesser.guesses },
+      review,
     };
   };
 
@@ -140,9 +189,11 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       // from now on, saving again updates this test
       const now = openRecording(opts.frameworkRoot, selectedModule, slug(gen.flowName));
       opened = { module: now.module, name: now.name, savedAt: now.recording.savedAt, editedFiles: now.editedFiles };
+      rememberLabels();
       refreshRecordings();
     } else entries = saveFiles([...files(), recordingFile(session.steps, gen)], opts.outDir, { overwrite: opts.overwrite, cwd: opts.cwd });
     lastSave = { at: Date.now(), report: formatSaveReport(entries) };
+    forget();
     log('Saved:\n' + lastSave.report);
     broadcast();
     return entries;
@@ -161,6 +212,8 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     codeEdits.clear();
     savedFile = fs.existsSync(found.file) ? found.file : null;
     opened = { module: found.module, name, savedAt: found.recording.savedAt, editedFiles: found.editedFiles };
+    rememberLabels();
+    run.why?.forEach((w) => { delete w.stepIds; }); // the list shows other steps now
     broadcast();
   };
 
@@ -237,17 +290,49 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       }
       if (req.method === 'GET' && p === '/api/state') return json(res, 200, state());
       if (req.method === 'GET' && p === '/api/files') return json(res, 200, files());
+      if (req.method === 'GET' && p === '/api/run/screenshot') {
+        // only the picture that belongs to a failure of the last run, never a path from the request
+        const shot = run.why?.[Number(url.searchParams.get('test'))]?.screenshot;
+        const file = shot && opts.frameworkRoot ? path.resolve(opts.frameworkRoot, shot) : '';
+        if (!file.endsWith('.png') || !fs.existsSync(file)) return json(res, 404, { error: 'No screenshot was saved for this failure.' });
+        res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
+        res.end(fs.readFileSync(file));
+        return;
+      }
       if (req.method !== 'POST' && req.method !== 'DELETE') return json(res, 404, { error: 'not found' });
       if (req.method === 'POST' && !(req.headers['content-type'] ?? '').includes('application/json')) return json(res, 415, { error: 'send application/json' });
       const body = req.method === 'POST' ? await readBody(req) : {};
       if (session.replayState?.status === 'running' && !['/api/replay', '/api/modules'].includes(p) && !p.startsWith('/api/ai/')) throw new Error('The saved steps are being replayed. Stop the replay first.');
       const duplicate = /^\/api\/step\/([\w-]+)\/duplicate$/.exec(p);
       if (duplicate && req.method === 'POST') return json(res, session.duplicateStep(duplicate[1]) ? 200 : 404, state());
+      const suggestFor = /^\/api\/step\/([\w-]+)\/suggest-locator$/.exec(p);
+      if (suggestFor && req.method === 'POST') {
+        if (locatorSearch) throw new Error('Vortex is already looking for a locator. Wait for it, or cancel it.');
+        const config = readConfig(opts.frameworkRoot ?? opts.cwd);
+        const search = (locatorSearch = new AbortController());
+        res.on('close', () => search.abort()); // the panel was closed or reloaded
+        try {
+          const found = await session.suggestLocator(suggestFor[1], { providers: opts.locatorProviders ?? makeProviders(config), signal: search.signal, timeoutMs: opts.locatorTimeoutMs });
+          return json(res, 200, { ...found, notes: [...config.problems, ...found.notes], locators: found.locators.map(({ code, score, reason, source }) => ({ code, score, reason, source })) });
+        } finally {
+          locatorSearch = null;
+        }
+      }
+      const useLocator = /^\/api\/step\/([\w-]+)\/use-locator$/.exec(p);
+      if (useLocator && req.method === 'POST') {
+        await session.useLocator(useLocator[1], Number(body.index));
+        return json(res, 200, state());
+      }
+      const restore = /^\/api\/step\/([\w-]+)\/restore$/.exec(p);
+      if (restore && req.method === 'POST') return json(res, session.restoreStep(restore[1]) ? 200 : 404, state());
       const stepMatch = /^\/api\/step\/([\w-]+)(\/move)?$/.exec(p);
       if (stepMatch && req.method === 'DELETE') return json(res, session.deleteStep(stepMatch[1]) ? 200 : 404, state());
       if (stepMatch && stepMatch[2]) return json(res, session.moveStep(stepMatch[1], Number(body.to)) ? 200 : 404, state());
       if (stepMatch) return json(res, session.updateStep(stepMatch[1], body as StepPatch) ? 200 : 404, state());
       switch (p) {
+        case '/api/suggest-locator/cancel':
+          locatorSearch?.abort();
+          return json(res, 200, {});
         case '/api/ai/configure': {
           const settings=ai.configure({enabled:body.enabled===true,provider:String(body.provider) as Provider,model:String(body.model ?? ''),baseUrl:String(body.baseUrl ?? ''),apiKey:typeof body.apiKey==='string'?body.apiKey:undefined,maxOutputTokens:Number(body.maxOutputTokens ?? 1024),maxRequests:Number(body.maxRequests ?? 20)});
           broadcast();return json(res,200,{ai:settings});
@@ -287,8 +372,20 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
           // runs in the background: progress arrives through /events
           else await Promise.race([session.replayLoaded({ skip: body.action === 'skip' }), new Promise((r) => setTimeout(r, 50))]);
           return json(res, 202, state());
+        case '/api/guess':
+          await guesser.take(String(body.id), typeof body.text === 'string' ? body.text : undefined);
+          return json(res, 200, state());
+        case '/api/guess/show':
+          await guesser.point(typeof body.id === 'string' ? body.id : undefined);
+          return json(res, 200, {});
+        case '/api/guess/on':
+          guesser.setOn(body.on === true);
+          broadcast();
+          return json(res, 200, state());
         case '/api/modules':
           refreshRecordings();
+          forget();
+          guesser.refresh();
           return json(res, 200, state());
         case '/api/module':
           if (!opts.frameworkRoot) throw new Error('Framework mode is not enabled.');
@@ -297,6 +394,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
           refreshRecordings();
           codeEdits.clear();
           savedFile = null;
+          guesser.refresh();
           broadcast();
           return json(res, 200, state());
         case '/api/run': {
@@ -304,8 +402,20 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
           if (run.running) throw new Error('A test run is already active.');
           run = { running: true, code: null, output: '' };
           const append = (s: string) => { run.output = (run.output + s).slice(-40000); broadcast(); };
-          void runTests(opts.frameworkRoot, { file: savedFile }, append).then(result => {
+          const saved = savedLabels?.file === savedFile ? savedLabels : null;
+          const secrets = knownSecrets();
+          const elements = new Map(session.steps.map((s) => [s.id, s.target?.code.replace(/^page\./, '')]));
+          void runTests(opts.frameworkRoot, { file: savedFile }, append, secrets, secretsForRun().env).then(result => {
             run.code = result.code;
+            const same = saved && savedLabels?.file === saved.file; // no other test was opened meanwhile
+            run.why = result.why?.map((w) => {
+              // a comment changed by hand matches no step, and then nothing is claimed
+              const group = same ? saved.labels.find((l) => redact(l.label, [...secretValues(), ...secrets]) === w.step)?.ids : undefined;
+              if (!group) return w;
+              // one comment can stand for several steps: the error names the element
+              const named = group.filter((id) => { const code = elements.get(id); return code && w.error.includes(code); });
+              return { ...w, stepIds: named.length === 1 ? named : group };
+            });
             run.output = result.output.slice(-40000) + (result.runId ? `\nRun saved: ${result.runId}\nView runs: vortex-qa history` : '');
           }).catch(e => { run.code = 1; run.output = e.message; }).finally(() => { run.running = false; broadcast(); });
           broadcast();
@@ -371,6 +481,8 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     close: () =>
       new Promise<void>((resolve) => {
         clearInterval(keepAlive);
+        locatorSearch?.abort();
+        guesser.close();
         for (const c of clients) c.end();
         server.closeAllConnections?.();
         server.close(() => resolve());
