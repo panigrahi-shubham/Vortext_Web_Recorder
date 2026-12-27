@@ -180,6 +180,7 @@
   .why > div { flex: 1; min-width: 0; display: grid; gap: 6px; overflow-wrap: anywhere; }
   .why h3 { margin: 0; font-size: 15px; }
   .why p, .why ul { margin: 0; }
+  .why a { color: inherit; }
   .why ul { padding-left: 18px; font-size: 12px; }
   .why img { width: 200px; max-height: 130px; object-fit: cover; object-position: top; border: 1px solid var(--rule); display: block; }
   #runPanel.small #why, #runPanel.small #runDetails, #runPanel:not(.small) #runMore { display: none; }
@@ -196,6 +197,8 @@
   #saveState { flex: 1; min-width: 0; display: grid; }
   #saveState span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   footer button { padding: 6px 14px; }
+  footer label { white-space: nowrap; }
+  @media (max-width: 640px) { footer { flex-wrap: wrap; } #saveState { flex-basis: 100%; } }
   #toast { position: fixed; right: 16px; bottom: 68px; z-index: 2; background: var(--ink); color: var(--paper); padding: 10px 14px; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; display: none; max-width: min(560px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -300,7 +303,7 @@
 <footer>
   <div id="saveState"><span id="saveInfo"></span><span id="savedPath" class="soft"></span></div>
   <button id="reviewOpen" aria-expanded="false" aria-controls="review" hidden></button>
-  <button id="save" class="primary">Save files</button><button id="runSaved" hidden>Run saved test</button>
+  <button id="save" class="primary">Save files</button><label id="videoLabel" hidden title="The video shows the clicks. The test runs a little slower."><input type="checkbox" id="video"> Video if it fails</label><button id="runSaved" hidden>Run saved test</button>
 </footer>
 <div id="toast" role="status"></div>
 <script>
@@ -371,7 +374,7 @@
       case 'fill': return (s.inputMode === 'append' ? 'Append text to ' : s.inputMode === 'type' ? 'Type into ' : 'Fill ') + what + (s.secret ? ' (secret)' : ' with "' + (s.value || '') + '"');
       case 'select': return 'Select "' + (s.values || []).join(', ') + '" in ' + what;
       case 'press': return 'Press ' + s.value + (t ? ' in ' + what : '');
-      case 'upload': return 'Upload ' + (s.files || []).join(', ') + ' to ' + what;
+      case 'upload': return s.dropped ? 'Drop ' + (s.files || []).join(', ') + ' on ' + what : 'Upload ' + (s.files || []).join(', ') + ' to ' + what;
       case 'drag': return 'Drag ' + what + ' to ' + (s.target2 ? s.target2.describe : '');
       case 'assert': return 'Check ' + (t ? what : 'page') + ': ' + s.assertion.type + (s.assertion.expected !== undefined ? ' "' + s.assertion.expected + '"' : '');
       case 'waitVisible': return 'Wait until ' + what + ' is visible';
@@ -711,7 +714,7 @@
         (w.expected !== undefined && w.actual !== undefined ? '<p>Expected: ' + esc(w.expected) + '<br>Actual: ' + esc(w.actual) + '</p>' : '') +
         '<p>' + esc(w.hint) + '</p>' +
         (w.site.length ? '<p class="soft">Errors from the website during this test:</p><ul>' + w.site.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' : '') +
-        '<div class="row">' + (w.stepIds ? '<button class="primary" data-fixstep="' + esc(w.stepIds[0]) + '">Fix this step</button>' : '') + '<button' + (w.stepIds ? '' : ' class="primary"') + ' data-bug="' + i + '">Copy bug report</button></div></div>' +
+        '<div class="row">' + (w.stepIds ? '<button class="primary" data-fixstep="' + esc(w.stepIds[0]) + '">Fix this step</button>' : '') + '<button' + (w.stepIds ? '' : ' class="primary"') + ' data-bug="' + i + '">Copy bug report</button>' + (w.video ? '<a href="/api/run/video?test=' + i + '" target="_blank">Watch the video</a><a href="/api/run/video?save&amp;test=' + i + '">Save the video</a>' : '') + '</div></div>' +
         (w.screenshot ? '<a href="/api/run/screenshot?test=' + i + '" target="_blank" title="Open the screenshot"><img src="/api/run/screenshot?test=' + i + '&amp;at=' + encodeURIComponent(w.startedAt) + '" alt="The page when the test failed"></a>' : '') + '</div>';
     }).join('');
     // unchanged results keep their scroll position, and the technical details stay as the user left them
@@ -752,6 +755,7 @@
     var fw = S.framework;
     $('moduleLabel').hidden = !fw;
     $('runSaved').hidden = !fw;
+    $('videoLabel').hidden = !fw;
     if (fw) {
       var moduleSelect = $('module');
       moduleSelect.innerHTML = '<option value="">Choose a module</option>' + fw.modules.map(function (name) {
@@ -909,7 +913,9 @@
   $('stepsPane').addEventListener('focusin', function () { showView('steps'); });
   $('code').addEventListener('focusin', function () { showView('code'); });
   showView('steps');
-  $('runSaved').onclick = function () { runHidden = false; $('runPanel').classList.remove('small'); post('/api/run').then(function (r) { if(r.error) toast(r.error); }); };
+  try { $('video').checked = localStorage.getItem('vortex.video') === '1'; } catch (e) {}
+  $('video').onchange = function () { try { localStorage.setItem('vortex.video', this.checked ? '1' : '0'); } catch (e) {} };
+  $('runSaved').onclick = function () { runHidden = false; $('runPanel').classList.remove('small'); post('/api/run', { video: $('video').checked }).then(function (r) { if(r.error) toast(r.error); }); };
   $('openSaved').onclick = function () {
     var name = $('savedTests').value;
     if (!name) return;

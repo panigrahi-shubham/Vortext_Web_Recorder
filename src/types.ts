@@ -211,6 +211,7 @@ export interface Step {
   value?: string; // fill value, url, key
   values?: string[]; // select options
   files?: string[];
+  dropped?: boolean; // the files were dragged from the computer onto the target, not chosen in a file field
   assertion?: Assertion;
   page: StepPage;
   preAssert: boolean;

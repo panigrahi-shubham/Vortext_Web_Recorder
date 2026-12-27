@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Send files</title><link rel="stylesheet" href="style.css"></head>
+<body><main>
+  <h1>Send files</h1>
+  <section>
+    <div class="zone" id="papers" role="group" aria-label="Papers"><svg width="24" height="24" aria-hidden="true"><path d="M4 12h16"/></svg><p>Drop papers here</p><input type="file" id="picker" multiple hidden></div>
+  </section>
+  <section id="shared"><p class="zone photos">Drop photos here</p></section>
+  <p id="log" role="status"></p>
+  <script>
+    var log = document.getElementById('log'), zone = document.getElementById('papers'), picker = document.getElementById('picker');
+    // like many upload widgets: hand the dropped files to a hidden file field
+    zone.addEventListener('dragover', function (e) { e.preventDefault(); });
+    zone.addEventListener('drop', function (e) { e.preventDefault(); picker.files = e.dataTransfer.files; picker.dispatchEvent(new Event('change', { bubbles: true })); });
+    picker.addEventListener('change', function () { log.textContent = 'Papers: ' + Array.from(picker.files).map(function (f) { return f.name; }).join(' and '); });
+    // like React and other frameworks: one listener for the whole page
+    function onPhotos(e) { return e.target.closest('.photos'); }
+    document.addEventListener('dragover', function (e) { if (onPhotos(e)) e.preventDefault(); });
+    document.addEventListener('drop', function (e) { if (onPhotos(e)) { e.preventDefault(); log.textContent = 'Photo: ' + e.dataTransfer.files[0].name; } });
+  </script>
+</main></body>
+</html>

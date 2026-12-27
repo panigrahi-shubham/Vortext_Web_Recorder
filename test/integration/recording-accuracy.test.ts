@@ -132,7 +132,10 @@ describe('recording accuracy', () => {
       await page.getByLabel('Email').click();
       await page.keyboard.type('joe');
       const cdp = await page.context().newCDPSession(page);
-      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '@', code: 'KeyQ', text: '@', modifiers: 3 });
+      // Ctrl+Alt is AltGr on Windows. Linux types nothing for that pair, so the character is sent on its own;
+      // the browser still drops it when the recorder cancels the key.
+      await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: '@', code: 'KeyQ', windowsVirtualKeyCode: 81, modifiers: 3 });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'char', text: '@' });
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: '@', code: 'KeyQ', modifiers: 3 });
       await page.keyboard.type('x.test');
       await page.keyboard.press('ArrowLeft'); // moving the caret is not a step

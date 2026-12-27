@@ -19,7 +19,7 @@ npm run build
 npm run release
 ```
 
-`artifacts/` contains an npm `.tgz`, an extension `.zip`, and `SHA256SUMS`. Releases are built locally; these commands do not publish to npm or the Chrome Web Store. Both dependency lockfiles are retained; Playwright is pinned to 1.56.1 so the packaged software uses the verified browser build.
+`artifacts/` contains an npm `.tgz`, an extension `.zip`, and `SHA256SUMS`. Releases are built locally; these commands do not publish to npm or the Chrome Web Store. Both dependency lockfiles are retained; Playwright is pinned to 1.66.1 so the packaged software uses the verified browser build.
 
 ## Install the Chrome extension
 
@@ -124,6 +124,20 @@ Web addresses are written without their query part. Values of environment variab
 
 Website errors come from the Playwright trace, which the supplied configuration keeps for failed tests. With `trace: 'off'` the reason comes from the test error alone.
 
+### Video of a failed test
+
+Tick **Video if it fails** beside **Run saved test**, or add `--video` to the run command:
+
+```powershell
+npm run qa:run -- --module my-product --video
+```
+
+When a test fails, the panel shows **Watch the video** and **Save the video**, and the bug report names the file to attach. The video shows the pointer and marks each click. Passed tests keep no video. A run with video is slower, about half a second for each action.
+
+The video shows the page as a person sees it: a password field shows dots, but other typed text is readable. Look at it before you send it outside your team.
+
+A `playwright.config.ts` made by an earlier version cannot record videos. Vortex then says so and tells you which lines to copy.
+
 ## Earlier recorder documentation
 
 The following documentation came with the v1.2 input archive and describes its existing workflows. Historical validation results are not v2 release evidence.
@@ -166,7 +180,7 @@ npx playwright install chromium
 npm run typecheck
 ```
 
-The lockfile pins Playwright 1.56.1. Browser binaries and node_modules are not included in the source archive. This project is independent of the Android framework.
+The lockfile pins Playwright 1.66.1. After an update, run `npm ci` and `npx playwright install chromium` again. Browser binaries and node_modules are not included in the source archive. This project is independent of the Android framework.
 
 ## Record, review, save and run
 
@@ -240,6 +254,14 @@ Everything runs on your computer, without AI and without a network request. Clea
 When a recording has a weak spot, **things to check** appears next to **Save files**. It names the step and what can go wrong: no checks, nothing checked after the last step, a button that looks like a popup, a weak locator, a click on a point, or a password that is not known. **Go to step** opens the step. It is advice only, and you can always save.
 
 A deleted step can be brought back: press **Undo** in the message that appears.
+
+## Drop files on an upload area
+
+Drag a file from your computer onto the upload area of the website while recording. The step reads **Drop plan.txt on ...**, and the test drops the file the same way. Choosing a file with the **Browse** button works as before.
+
+The recorder only sees the name of the file. Saving creates a placeholder in the `assets` folder of the test: replace it with your real file. Saving again keeps your file.
+
+If the page does not accept the drop, nothing is recorded.
 
 ## Skip if not shown
 
