@@ -1,5 +1,9 @@
 # Unreleased
 
+- **Playwright 1.66.1.** After updating, run `npm ci` and `npx playwright install chromium`.
+- **Drop files on an upload area.** Dragging a file from the computer onto the page is now a step, and the saved test drops the file too.
+- **Video if it fails.** Tick it beside **Run saved test**, or use `run --video`: a failed test keeps a video with the pointer and the clicks marked, ready for the bug report. Off by default. Playwright's captions are left out because they print typed passwords.
+- Tests that upload several files at once can be saved. Before, saving stopped with a TypeScript error.
 - **Fix this step.** After a failed run, one click opens the recorded step that failed.
 - **Things to check** before saving: missing checks, popups, weak locators, clicks on a point and unknown passwords.
 - **Undo** for a deleted step.

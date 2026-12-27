@@ -54,7 +54,7 @@ async function main() {
   }
   if (cmd === 'modules') { console.log(discoverModules(root).join('\n')); return; }
   if (cmd === 'run') {
-    const result = await runTests(root, { module: str(args, 'module'), file: str(args, 'file'), title: str(args, 'title'), list: bool(args, 'list'), headed: bool(args, 'headed') }, s => process.stdout.write(s));
+    const result = await runTests(root, { module: str(args, 'module'), file: str(args, 'file'), title: str(args, 'title'), list: bool(args, 'list'), headed: bool(args, 'headed'), video: bool(args, 'video') }, s => process.stdout.write(s));
     // Execution streams its output; discovery and list results are returned.
     if (bool(args, 'list') || !result.output.includes('Running ')) console.log(result.output);
     (result.why ?? []).forEach((w, i) => console.log(`\nWhy it failed${w.test ? `: ${w.test}` : ''}\n  ${w.title}.${w.symptom ? ` After that: ${w.symptom}.` : ''}${w.step ? `\n  Step ${w.step}` : ''}\n  ${w.hint}\n  Bug report: ${path.join('reports', 'history', result.runId!, `bug-report-${i + 1}.txt`)}`));
@@ -81,7 +81,7 @@ async function main() {
     });
     return;
   }
-  console.log('Vortex QA v3\n  vortex-qa init\n  vortex-qa history [--json]\n  vortex-qa report --run <run-id> [--path]\n  vortex-qa scout --url <url> --selector <unique-css-selector>\n  npm run qa:doctor\n  npm run qa -- modules\n  npm run qa -- record --url https://your-app.example --module my-product\n  npm run qa -- record --module my-product --open saved-test-name\n  npm run qa -- run [--module name | --file tests/module/flow/specs/flow.spec.ts] [--title "case name"] [--list] [--headed]');
+  console.log('Vortex QA v3\n  vortex-qa init\n  vortex-qa history [--json]\n  vortex-qa report --run <run-id> [--path]\n  vortex-qa scout --url <url> --selector <unique-css-selector>\n  npm run qa:doctor\n  npm run qa -- modules\n  npm run qa -- record --url https://your-app.example --module my-product\n  npm run qa -- record --module my-product --open saved-test-name\n  npm run qa -- run [--module name | --file tests/module/flow/specs/flow.spec.ts] [--title "case name"] [--list] [--headed] [--video]');
   if (cmd && cmd !== 'help') process.exitCode = 1;
 }
 main().catch(e => { console.error(e instanceof Error ? e.message : String(e)); process.exitCode = 1; });

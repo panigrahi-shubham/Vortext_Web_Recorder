@@ -805,12 +805,45 @@
       var vals = Array.prototype.slice.call(el.selectedOptions).map(function (o) { return o.value; });
       emit({ type: 'select', target: T.describe(el, false), values: vals, applied: true, t: Date.now() });
     } else if (tag === 'input' && el.type === 'file') {
+      if (!e.isTrusted && Date.now() - lastDrop < 1000) return; // the page passes dropped files on to its file field
       var names = Array.prototype.slice.call(el.files || []).map(function (f) { return f.name; });
       emit({ type: 'upload', target: T.describe(el, false), files: names, applied: true, t: Date.now() });
     } else if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) {
       // keyboard (space) toggles reach here; mouse toggles are intercepted and replayed
       emit({ type: el.checked ? 'check' : 'uncheck', target: T.describe(el, false), applied: true, t: Date.now() });
     }
+  }, true);
+
+  // Files dragged from the computer onto the page. Not intercepted: the page gets the real files at once.
+  var lastDrop = 0;
+  /** The element that takes the drop when it is clear, else the element under the pointer. */
+  function dropZone(zone, el) {
+    if (!zone || zone.nodeType !== 1 || !zone.parentElement || zone.parentElement === document.body || zone === document.body) return el;
+    // frameworks listen on one big container; it is not the upload area
+    if (Object.keys(zone).some(function (k) { return k.indexOf('__reactContainer$') === 0; })) return el;
+    var r = zone.getBoundingClientRect();
+    return r.width * r.height > window.innerWidth * window.innerHeight / 2 ? el : zone;
+  }
+  window.addEventListener('drop', function (e) {
+    if (!T.capture || !e.isTrusted || T.suppress > 0 || T.mode === 'pause') return;
+    var names = Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.files) || []).map(function (f) { return f.name; });
+    var el = T.deepTarget(e);
+    if (!names.length || !el || isOwnUi(el) || (el.tagName.toLowerCase() === 'input' && el.type === 'file')) return; // a file field reports "change"
+    while (el.ownerSVGElement) el = el.ownerSVGElement;
+    lastDrop = Date.now();
+    T.flushFills();
+    sendPendingClick();
+    var target = T.describe(el, false); // before the page changes
+    var accept = e.preventDefault;
+    e.preventDefault = function () {
+      var zone = dropZone(e.currentTarget, el);
+      if (zone !== el) target = T.describe(zone, false);
+      return accept.call(e);
+    };
+    setTimeout(function () {
+      // not accepted: the browser opens the file instead of giving it to the page
+      if (e.defaultPrevented) emit({ type: 'upload', target: target, files: names, dropped: true, applied: true, t: Date.now() });
+    }, 0);
   }, true);
 
   var IS_MAC = /mac/i.test(navigator.platform || '');

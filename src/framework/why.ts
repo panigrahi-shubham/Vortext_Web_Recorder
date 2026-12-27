@@ -30,6 +30,7 @@ export interface Why extends Cause {
   startedAt: string;
   /** Files of this failure, relative to the project. The trace can hold secrets. */
   screenshot?: string;
+  video?: string;
   trace?: string;
   pageUrl: string | null;
   browser: string | null;
@@ -150,7 +151,7 @@ export function bugReport(w: Omit<Why, 'report'>): string {
       `Failed ${w.attempts.failed} of ${w.attempts.of} ${w.attempts.of === 1 ? 'try' : 'tries'} in this run`,
     ])}`,
     // never the trace: it holds cookies and everything that was typed
-    w.screenshot ? `Please attach\n- ${w.screenshot}` : '',
+    w.screenshot || w.video ? `Please attach\n${bullet([w.screenshot, w.video].filter((f): f is string => !!f))}` : '',
     `Error text\n${w.error}`,
   ];
   return parts.filter(Boolean).join('\n\n') + '\n';
@@ -194,6 +195,7 @@ export function whyFailed(root: string, runDir: string, output: string, secrets:
       const attached = (name: string) => last.attachments?.find((a) => a.name === name && a.path && fs.existsSync(a.path))?.path;
       const trace = attached('trace');
       const screenshot = attached('screenshot');
+      const video = attached('video');
       let facts = NOTHING;
       if (trace) try { facts = readTrace(trace); } catch { /* the error text still explains something */ }
       const nearest = [...facts.problems].sort((a, b) => Number(b.near && b.own) - Number(a.near && a.own) || Number(b.own) - Number(a.own));
@@ -204,7 +206,7 @@ export function whyFailed(root: string, runDir: string, output: string, secrets:
         error: shorten(message),
         attempts: { failed: test.results.filter((r) => !['passed', 'skipped'].includes(r.status)).length, of: test.results.length },
         startedAt: last.startTime ?? '',
-        ...(screenshot ? { screenshot: relative(screenshot) } : {}), ...(trace ? { trace: relative(trace) } : {}),
+        ...(screenshot ? { screenshot: relative(screenshot) } : {}), ...(video ? { video: relative(video) } : {}), ...(trace ? { trace: relative(trace) } : {}),
         pageUrl: facts.pageUrl, browser: facts.browser, viewport: facts.viewport,
       }));
     }

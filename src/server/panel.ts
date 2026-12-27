@@ -299,6 +299,14 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
         res.end(fs.readFileSync(file));
         return;
       }
+      if (req.method === 'GET' && p === '/api/run/video') {
+        const video = run.why?.[Number(url.searchParams.get('test'))]?.video;
+        const file = video && opts.frameworkRoot ? path.resolve(opts.frameworkRoot, video) : '';
+        if (!file.endsWith('.webm') || !fs.existsSync(file)) return json(res, 404, { error: 'No video was saved for this failure.' });
+        res.writeHead(200, { 'content-type': 'video/webm', 'content-disposition': `${url.searchParams.has('save') ? 'attachment' : 'inline'}; filename="failed-test.webm"`, 'cache-control': 'no-store' });
+        res.end(fs.readFileSync(file));
+        return;
+      }
       if (req.method !== 'POST' && req.method !== 'DELETE') return json(res, 404, { error: 'not found' });
       if (req.method === 'POST' && !(req.headers['content-type'] ?? '').includes('application/json')) return json(res, 415, { error: 'send application/json' });
       const body = req.method === 'POST' ? await readBody(req) : {};
@@ -405,7 +413,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
           const saved = savedLabels?.file === savedFile ? savedLabels : null;
           const secrets = knownSecrets();
           const elements = new Map(session.steps.map((s) => [s.id, s.target?.code.replace(/^page\./, '')]));
-          void runTests(opts.frameworkRoot, { file: savedFile }, append, secrets, secretsForRun().env).then(result => {
+          void runTests(opts.frameworkRoot, { file: savedFile, video: body.video === true }, append, secrets, secretsForRun().env).then(result => {
             run.code = result.code;
             const same = saved && savedLabels?.file === saved.file; // no other test was opened meanwhile
             run.why = result.why?.map((w) => {

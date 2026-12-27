@@ -63,6 +63,7 @@ export interface PageEvent {
   value?: string;
   values?: string[];
   files?: string[];
+  dropped?: boolean;
   key?: string;
   modifiers?: ClickModifier[];
   secret?: boolean;
@@ -584,7 +585,10 @@ export class RecorderSession extends EventEmitter {
       if (opened && !prev!.suggestions.some((s) => s.accepted)) opened.accepted = true;
     }
     if (kind === 'select') step.values = evt.values ?? [];
-    if (kind === 'upload') step.files = evt.files ?? [];
+    if (kind === 'upload') {
+      step.files = evt.files ?? [];
+      if (evt.dropped) step.dropped = true;
+    }
     const actionKey = await this.targetKey(frame, d);
     const settle = await waitForSettle(page, this.trackers.get(page)!, { quietMs: Math.min(200, this.opts.quietMs ?? 300), timeoutMs: 3000 });
     step.settleMs = settle.ms;
@@ -915,8 +919,9 @@ export class RecorderSession extends EventEmitter {
     } else if (step.kind === 'upload') {
       const files = (step.files ?? []).map((f) => path.join(this.assetsDir ?? '', path.basename(f)));
       const missing = files.find((f) => !this.assetsDir || !fs.existsSync(f));
-      if (missing || !target) throw new Error(`the file to upload is missing: ${missing ?? 'no target'}. Put it there, or choose the file in the browser by hand.`);
-      await toLocator(page, target.chain).setInputFiles(files, { timeout });
+      if (missing || !target) throw new Error(`the file to upload is missing: ${missing ?? 'no target'}. Put it there, or ${step.dropped ? 'drop' : 'choose'} the file in the browser by hand.`);
+      if (step.dropped) await toLocator(page, target.chain).drop({ files }, { timeout });
+      else await toLocator(page, target.chain).setInputFiles(files, { timeout });
     } else if (step.kind !== 'assert') await this.replayAction(page, step);
     // From here the action has happened: trying again must not repeat it.
     this.replayed.add(step.id);

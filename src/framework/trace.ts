@@ -67,7 +67,7 @@ function siteOf(url: string): string {
 
 const header = (list: { name: string; value: string }[] | undefined, name: string) => list?.find((h) => h.name.toLowerCase() === name)?.value ?? '';
 // Actions that make a website do something. Typing is left out: the click before it is the more likely cause.
-const ACTIONS = new Set(['goto', 'reload', 'goBack', 'goForward', 'click', 'dblclick', 'tap', 'press', 'check', 'uncheck', 'selectOption', 'setInputFiles', 'dragAndDrop', 'dispatchEvent', 'keyboardPress', 'mouseClick', 'mouseUp']);
+const ACTIONS = new Set(['goto', 'reload', 'goBack', 'goForward', 'click', 'dblclick', 'tap', 'press', 'check', 'uncheck', 'selectOption', 'setInputFiles', 'drop', 'dragAndDrop', 'dispatchEvent', 'keyboardPress', 'mouseClick', 'mouseUp']);
 
 interface Seen { time: number; problem: Omit<SiteProblem, 'near' | 'own'>; url: string }
 

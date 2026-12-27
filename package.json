@@ -68,9 +68,9 @@
     "V4-ROADMAP.md"
   ],
   "dependencies": {
-    "@playwright/test": "1.56.1",
+    "@playwright/test": "1.66.1",
     "@types/node": "^24.19.2",
-    "playwright": "1.56.1",
+    "playwright": "1.66.1",
     "typescript": "~5.9"
   }
 }

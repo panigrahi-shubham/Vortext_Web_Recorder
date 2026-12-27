@@ -91,7 +91,7 @@ export function wrapChain(line: string, max = 100): string {
     else if (ch === ')' || ch === '}' || ch === ']') depth--;
     else if (ch === '.' && depth === 0 && /[a-zA-Z]/.test(line[i + 1] ?? '') && i > 0 && /[)\w]/.test(line[i - 1])) {
       // split before ".getBy", ".filter", ".locator", ".nth", ".first"
-      if (/^\.(getBy\w+|filter|locator|nth|first|last|frameLocator|click|fill|check|uncheck|press|hover|dblclick|selectOption|setInputFiles|dragTo|scrollIntoViewIfNeeded|toBe\w+|toHave\w+|toContain\w+|not)\(?/.test(line.slice(i))) {
+      if (/^\.(getBy\w+|filter|locator|nth|first|last|frameLocator|click|fill|check|uncheck|press|hover|dblclick|selectOption|setInputFiles|drop\(|dragTo|scrollIntoViewIfNeeded|toBe\w+|toHave\w+|toContain\w+|not)\(?/.test(line.slice(i))) {
         parts.push(line.slice(start, i));
         start = i;
       }

@@ -116,7 +116,7 @@ export function describeStep(s: Step, baseURL?: string): string {
     case 'press':
       return `Press ${s.value}${t ? ' in ' + what : ''}`;
     case 'upload':
-      return `Upload ${(s.files ?? []).join(', ')} to ${what}`;
+      return s.dropped ? `Drop ${(s.files ?? []).join(', ')} on ${what}` : `Upload ${(s.files ?? []).join(', ')} to ${what}`;
     case 'drag':
       return `Drag ${what} to ${s.target2?.describe ?? 'target'}`;
     case 'scrollIntoView':
@@ -383,7 +383,7 @@ function actionLines(ctx: Ctx, s: Step, root: string, ref: (t: TargetRef) => str
       lines.push(loc ? `await ${loc}.press(${q(s.value ?? '')});` : `await ${root}.keyboard.press(${q(s.value ?? '')});`);
       break;
     case 'upload':
-      if (loc) lines.push(`await ${loc}.setInputFiles(${valueOf(s)}); // TODO: point to a real file`);
+      if (loc) lines.push(`await ${loc}.${s.dropped ? `drop({ files: ${valueOf(s)} })` : `setInputFiles(${valueOf(s)})`}; // TODO: point to a real file`);
       break;
     case 'drag':
       if (loc && s.target2) lines.push(`await ${loc}.dragTo(${ref(s.target2)});`);
@@ -577,7 +577,7 @@ export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
           const p = prop(cls, st.target!);
           const pn = uniqueName(st.kind === 'upload' ? 'filePath' : paramName(p.name), paramTaken);
           params.push(pn);
-          if (st.kind === 'select') paramTypes[pn] = 'string | string[]';
+          if (st.kind === 'select' || (st.kind === 'upload' && (st.files?.length ?? 0) > 1)) paramTypes[pn] = 'string | string[]';
           if (st.kind === 'select') args.push((st.values ?? []).length > 1 ? `[${(st.values ?? []).map(q).join(', ')}]` : q((st.values ?? [''])[0]));
           else if (st.kind === 'upload') args.push(uploadArg(ctx, st));
           else args.push(valueExpr(ctx, st, paramName(p.name)));

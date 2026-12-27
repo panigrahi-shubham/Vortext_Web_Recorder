@@ -6,7 +6,7 @@ import { EMPTY_SUITE, moduleDirectory } from './modules';
 import { beginRun, finishRun, runDirectory } from './history';
 import { secretValues, whyFailed, type Why } from './why';
 
-export interface RunSelection { module?: string; file?: string; title?: string; list?: boolean; headed?: boolean }
+export interface RunSelection { module?: string; file?: string; title?: string; list?: boolean; headed?: boolean; video?: boolean }
 export interface RunResult { code: number; output: string; runId?: string; why?: Why[] }
 
 export function selectionArgs(root: string, selection: RunSelection): string[] {
@@ -30,12 +30,17 @@ export function selectionArgs(root: string, selection: RunSelection): string[] {
   return args;
 }
 
+function configuration(root: string): { file: string; supportsVideo: boolean } {
+  const file = ['ts', 'js', 'mjs', 'cjs'].map(ext => path.join(root, `playwright.config.${ext}`)).find(file => fs.existsSync(file));
+  if (!file) throw new Error('No Playwright configuration found. Run vortex-qa init in your project first.');
+  return { file, supportsVideo: fs.readFileSync(file, 'utf8').includes('VORTEX_VIDEO') };
+}
+
 function child(root: string, args: string[], output?: (text: string) => void, env: NodeJS.ProcessEnv = {}): Promise<RunResult> {
-  const configuration = ['ts', 'js', 'mjs', 'cjs'].map(ext => path.join(root, `playwright.config.${ext}`)).find(file => fs.existsSync(file));
-  if (!configuration) throw new Error('No Playwright configuration found. Run vortex-qa init in your project first.');
+  const config = configuration(root).file;
   return new Promise(resolve => {
     let combined = '';
-    const proc = spawn(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c', configuration, ...args], {
+    const proc = spawn(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c', config, ...args], {
       cwd: root, env: { ...process.env, FORCE_COLOR: '0', VORTEX_REPORT_DIR: '', ...env }, shell: false,
     });
     const append = (chunk: Buffer) => { const s = chunk.toString(); combined += s; output?.(s); };
@@ -117,6 +122,7 @@ function explainRun(root: string, id: string, output: string, secrets: string[])
 /** Serialize framework runs across terminals and panel requests. `secrets` never appear in explanations. `env` is for this run only. */
 export async function runTests(root: string, selection: RunSelection, output?: (text: string) => void, secrets: string[] = [], env: NodeJS.ProcessEnv = {}): Promise<RunResult> {
   const args = selectionArgs(root, selection);
+  if (selection.video && !configuration(root).supportsVideo) throw new Error('Your playwright.config was made by an older version and cannot record videos. Copy the two "video" lines and the timeout line from the playwright.config.ts of this version.');
   const lockFile = path.join(root, '.framework-run.lock');
   const fd = acquireLock(lockFile);
   try {
@@ -135,7 +141,7 @@ export async function runTests(root: string, selection: RunSelection, output?: (
     const record = beginRun(root, selection);
     let result: RunResult;
     try {
-      result = await child(root, [...args, ...(selection.headed ? ['--headed'] : [])], output, { ...env, VORTEX_REPORT_DIR: runDirectory(root, record.id) });
+      result = await child(root, [...args, ...(selection.headed ? ['--headed'] : [])], output, { ...env, VORTEX_VIDEO: selection.video ? '1' : '', VORTEX_REPORT_DIR: runDirectory(root, record.id) });
     } catch (error) {
       finishRun(root, record, 1, error instanceof Error ? error.message : String(error));
       throw error;
