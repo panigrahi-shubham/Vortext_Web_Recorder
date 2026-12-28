@@ -67,6 +67,7 @@ export interface PanelState {
   options: GenerateOptions;
   files: GeneratedFile[];
   genError: string | null;
+  needsName: boolean;
   outDir: string;
   lastSave: { at: number; report: string } | null;
   clickStyle: string;
@@ -128,7 +129,12 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
   const log = opts.log ?? (() => {});
   const debugDirectory = opts.frameworkRoot ? path.join(opts.frameworkRoot, '.tmp', 'recorder-debug') : path.join(opts.outDir, 'assets');
 
-  const generatedFiles = (): GeneratedFile[] => opts.frameworkRoot && selectedModule
+  /** Until the test has a name of its own the code is only a preview: it cannot be saved or edited. */
+  const needsName = () => {
+    if (!opts.frameworkRoot || !selectedModule) return false;
+    try { recordingDestination(opts.frameworkRoot, selectedModule, gen.flowName); return false; } catch { return true; }
+  };
+  const generatedFiles = (): GeneratedFile[] => opts.frameworkRoot && selectedModule && !needsName()
     ? frameworkPreview(opts.frameworkRoot, selectedModule, session.steps, gen).files
     : generate(session.steps, gen).files;
   const files = (): GeneratedFile[] => generatedFiles().map(f => ({ ...f, content: codeEdits.get(f.path) ?? f.content }));
@@ -145,10 +151,11 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     let review: Issue[] = [];
     try {
       genFiles = files();
-      review = reviewSteps(session.steps, secretsForRun().missing);
     } catch (e) {
       genError = e instanceof Error ? e.message : String(e);
     }
+    // on its own: what is worth checking in the steps does not depend on the code
+    try { review = reviewSteps(session.steps, secretsForRun().missing); } catch { /* genError says what is wrong */ }
     return {
       ai: ai.status(),
       editedFiles: [...codeEdits.keys()],
@@ -163,6 +170,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       options: gen,
       files: genFiles,
       genError,
+      needsName: needsName(),
       outDir: opts.frameworkRoot && selectedModule ? (() => { try { return recordingDestination(opts.frameworkRoot!, selectedModule, gen.flowName); } catch { return opts.outDir; } })() : path.resolve(opts.outDir),
       lastSave,
       clickStyle: session.defaultClickStyle,
@@ -362,6 +370,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
         }
         case '/api/code': {
           const file = String(body.path);
+          if (needsName()) throw new Error('Give the test a name first, then edit its code.');
           if (!generatedFiles().some(f => f.path === file) || !/\.(ts|json)$/.test(file) || typeof body.content !== 'string') throw new Error('Choose a generated TypeScript or JSON file to edit.');
           api.userNamed = true; // freeze the current name while manual source edits are active
           codeEdits.set(file, body.content);

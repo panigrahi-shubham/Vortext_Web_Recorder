@@ -95,7 +95,8 @@ describe('suggested next steps', { timeout: 180000 }, () => {
       assert.deepEqual(kinds(s), ['goto', 'fill Username', 'fill Password', 'click Login', 'click Add to cart', 'click Cart']);
       assert.equal(s.steps[2].secret, true);
       assert.ok(s.steps[4].suggestions.some((g) => g.accepted && g.assertion.expected === '1'), 'accepted steps get their checks as usual');
-      assert.ok(await ui.locator('#steps').evaluate((e) => e.scrollTop + e.clientHeight >= e.scrollHeight - 30), 'the step list still follows the newest step');
+      const list = (await ui.locator('#steps').boundingBox())!, title = (await ui.locator('.card').last().locator('.title').boundingBox())!;
+      assert.ok(title.y >= list.y && title.y + title.height <= list.y + list.height, 'the step list still follows the newest step, with its title in view');
       assert.deepEqual(errors, []);
       await post(panel, '/api/options', { flowName: 'Built from suggestions' });
       const { dir } = makeProject('next-step', panel.files().filter((f) => !f.path.startsWith('recordings/')));

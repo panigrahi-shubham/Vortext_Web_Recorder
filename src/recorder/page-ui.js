@@ -1,4 +1,4 @@
-// TPHub in-page UI: toolbar (top frame only), hover outline + tooltip, and the menus for
+// Vortex in-page UI: toolbar (top frame only), hover outline + tooltip, and the menus for
 // Assert / Wait for / Inspect / Drag modes. Everything lives in a CLOSED shadow root so
 // page CSS cannot touch it and page scripts (and Playwright locators) cannot see into it.
 /* eslint-disable */
@@ -92,7 +92,7 @@
     bar.setAttribute('data-tphub-bar', '1');
     recDot = el('span', 'rec');
     bar.appendChild(recDot);
-    bar.appendChild(el('strong', '', 'TPHub'));
+    bar.appendChild(el('strong', '', 'Vortex'));
     countEl = el('span', 'count', '0 steps');
     bar.appendChild(countEl);
     bar.appendChild(el('span', 'sep'));
@@ -243,6 +243,13 @@
     }, CFG.tooltipDelay || 160);
   }, true);
   window.addEventListener('scroll', function () { hideHover(); hoverEl = null; }, true);
+  // a click often changes what is under the mouse: do not leave the old outline and locator there
+  window.addEventListener('click', function (e) {
+    if (T.mode !== 'record' || T.isOwnUi(e.target)) return;
+    if (hoverEl) cache.delete(hoverEl);
+    clearTimeout(hoverTimer);
+    hideHover(); hoverEl = null;
+  }, true);
   document.addEventListener('mouseleave', function () { hideHover(); hoverEl = null; });
 
   // ---------------------------------------------------------------- menus

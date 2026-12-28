@@ -1,4 +1,4 @@
-// TPHub in-page core. Plain JavaScript on purpose: it is injected as text into every
+// Vortex in-page core. Plain JavaScript on purpose: it is injected as text into every
 // frame, so it must not depend on any TypeScript/esbuild helper.
 // Exposes window.__tphub with: describe, snapshot, register/getTarget, settle info, event capture.
 /* eslint-disable */

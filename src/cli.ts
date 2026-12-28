@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// TPHub Web Recorder command line.
+// Vortex Web Recorder command line.
 import { bool, parseArgs, parseViewport, str } from './util/args';
 import { VERSION } from './util/version';
 

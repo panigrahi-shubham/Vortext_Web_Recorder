@@ -39,7 +39,7 @@ export function recordingFile(steps: Step[], options: GenerateOptions, generated
 export function loadRecording(file: string): RecordingFile {
   if (!fs.existsSync(file)) throw new Error(`Recording not found: ${file}`);
   const data = JSON.parse(readTextFile(file)) as RecordingFile;
-  if (data.tool !== 'tphub-web-recorder' || !Array.isArray(data.steps)) throw new Error(`${file} is not a TPHub recording`);
+  if (data.tool !== 'tphub-web-recorder' || !Array.isArray(data.steps)) throw new Error(`${file} is not a Vortex recording`);
   return data;
 }
 

@@ -197,7 +197,7 @@
   #saveState { flex: 1; min-width: 0; display: grid; }
   #saveState span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   footer button { padding: 6px 14px; }
-  footer label { white-space: nowrap; }
+  footer label { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; } footer label[hidden] { display: none; }
   @media (max-width: 640px) { footer { flex-wrap: wrap; } #saveState { flex-basis: 100%; } }
   #toast { position: fixed; right: 16px; bottom: 68px; z-index: 2; background: var(--ink); color: var(--paper); padding: 10px 14px; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; display: none; max-width: min(560px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; }
 
@@ -250,7 +250,7 @@
   </section>
   <section class="pane" id="code" aria-label="Test and code">
     <div id="setup">
-      <div class="line"><label for="flowName">Test name</label><input type="text" id="flowName"></div>
+      <div class="line"><label for="flowName">Test name</label><input type="text" id="flowName" placeholder="For example: Buy a backpack"></div>
       <div class="line" id="moduleLabel" hidden><label for="module">Module</label><select id="module"><option value="">Choose a module</option></select><button id="refreshModules">Refresh modules</button></div>
       <div class="line" id="savedTestsLabel" hidden><label for="savedTests">Saved test</label><select id="savedTests"></select><button id="openSaved">Open</button></div>
       <details id="output"><summary>Output options</summary>
@@ -511,6 +511,21 @@
     $('reviewList').innerHTML = html;
   }
 
+  // The list follows the newest step until the user scrolls away from it.
+  var followedTo = -1;
+  function followsNewest(box) {
+    return Math.abs(box.scrollTop - followedTo) < 2 || box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  }
+  /** Down to the end, but never past the title of the newest step: its details can be taller than the list. */
+  function showNewest(box) {
+    var cards = box.querySelectorAll('.card'), last = cards[cards.length - 1];
+    box.scrollTop = box.scrollHeight;
+    if (last) {
+      var over = box.getBoundingClientRect().top + 8 - last.getBoundingClientRect().top;
+      if (over > 0) box.scrollTop -= over;
+    }
+    followedTo = box.scrollTop;
+  }
   function renderSteps() {
     if (dragId) return; // keep the dragged DOM node alive during incoming state updates
     var box = $('steps');
@@ -526,7 +541,7 @@
       traceSize.observe(track);
     }
     var top = box.scrollTop;
-    var atBottom = top + box.clientHeight >= box.scrollHeight - 30;
+    var following = followsNewest(box);
     $('stepError').innerHTML = error;
     // A card whose text is being edited stays in the page untouched, or the edit would be lost.
     var active = box.contains(document.activeElement) ? document.activeElement : null;
@@ -555,7 +570,7 @@
       })[0];
       if (again) again.focus({ preventScroll: true });
     }
-    box.scrollTop = atBottom ? box.scrollHeight : top;
+    if (following) showNewest(box); else box.scrollTop = top;
     drawTrace();
   }
 
@@ -568,9 +583,9 @@
   }
   function renderGuesses() {
     // the list above gets shorter or longer: keep following the newest step
-    var box = $('steps'), atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+    var box = $('steps'), following = followsNewest(box);
     drawGuesses();
-    if (atBottom) box.scrollTop = box.scrollHeight;
+    if (following) showNewest(box);
   }
   function drawGuesses() {
     var fw = S.framework, replay = fw && fw.replay && fw.replay.status !== 'done';
@@ -676,12 +691,13 @@
     var file = files.filter(function (f) { return f.path === currentFile; })[0];
     var pre = $('preview');
     var top = pre.scrollTop;
-    pre.innerHTML = S.genError ? esc('Code generation failed: ' + S.genError) : file ? highlight(file.content) : '';
+    pre.innerHTML = S.genError ? esc('The code cannot be shown: ' + S.genError) : file ? highlight(file.content) : '';
     pre.scrollTop = top;
     var editor=$('codeEditor');
     if (!codeDirty && document.activeElement !== editor) { editor.value=file?file.content:'';editor.dataset.path=currentFile||''; }
     codeEditStatus();
-    $('editCode').disabled=!file || !/\.(ts|json)$/.test(file.path);
+    $('editCode').disabled=!file || !/\.(ts|json)$/.test(file.path) || S.needsName;
+    $('editCode').title=S.needsName ? 'Give the test a name first' : '';
 
   }
 
@@ -718,11 +734,17 @@
         (w.screenshot ? '<a href="/api/run/screenshot?test=' + i + '" target="_blank" title="Open the screenshot"><img src="/api/run/screenshot?test=' + i + '&amp;at=' + encodeURIComponent(w.startedAt) + '" alt="The page when the test failed"></a>' : '') + '</div>';
     }).join('');
     // unchanged results keep their scroll position, and the technical details stay as the user left them
-    if (html === whyShown) return;
-    whyShown = html;
+    var shown = (run.running ? 'running' : run.code) + html;
+    if (shown === whyShown) return;
+    whyShown = shown;
     $('why').innerHTML = html;
     $('why').hidden = !html;
-    $('runDetails').open = !html;
+    $('runDetails').open = run.running || (run.code !== 0 && !html); // a pass or an explained failure needs no log
+  }
+  /** " in 1.7 s", from the runner's own last line; nothing when it is not there. */
+  function passedIn(output) {
+    var m = /\d+ passed \(([\d.]+)(ms|s|m)\)/.exec(output);
+    return m ? ' in ' + m[1] + ' ' + (m[2] === 'm' ? 'min' : m[2]) : '';
   }
   function renderReplay(fw) {
     var r = fw.replay;
@@ -774,7 +796,7 @@
       $('runSaved').title = fw.savedFile || 'Save a test first';
       $('savedPath').textContent = $('savedPath').title = fw.savedFile || '';
       $('runPanel').hidden = runHidden || (!fw.run.running && !fw.run.output);
-      $('runTitle').textContent = fw.run.running ? 'Running the saved test' : fw.run.code === 0 ? 'Test passed' : 'Test failed';
+      $('runTitle').textContent = fw.run.running ? 'Running the saved test' : fw.run.code === 0 ? 'Test passed' + passedIn(fw.run.output) : 'Test failed';
       $('runTitle').className = fw.run.running ? '' : fw.run.code === 0 ? 'pass' : 'fail';
       renderWhy(fw.run);
       $('runOutput').textContent = (fw.run.running || fw.run.code === null ? '' : 'Runner exit code: ' + fw.run.code + '\n') + fw.run.output.replace(/\x1b\[[0-9;]*m/g, ''); // terminal colours
@@ -788,7 +810,7 @@
     $('settle').textContent = S.settle ? (S.settle.ms / 1000).toFixed(2) + ' s' + (S.settle.timedOut ? ' (timeout)' : '') : '–';
     $('outDir').textContent = 'Saves to ' + S.outDir;
     $('clickStyle').value = S.clickStyle || 'locator';
-    if (document.activeElement !== $('flowName')) $('flowName').value = S.options.flowName;
+    if (document.activeElement !== $('flowName')) $('flowName').value = S.needsName ? '' : S.options.flowName;
     $('style').value = S.options.style;
     $('ratio').checked = !!S.options.coordsAsRatio;
     var modes = $('modes');
@@ -936,16 +958,23 @@
   $('clear').onclick = function () { if (confirm('Remove all recorded steps (the first page load is kept)?')) post('/api/clear'); };
   $('clickStyle').onchange = function () { post('/api/click-style', { style: this.value }); };
   $('save').onclick = function () {
+    if (S.needsName && !$('flowName').value.trim()) {
+      showView('code');
+      $('flowName').focus();
+      return toast('Give the test a name first, for example "Buy a backpack". Then save it.');
+    }
     (codeDirty ? applyCodeEdit() : Promise.resolve()).then(function () { return post('/api/options', { flowName: $('flowName').value, style: $('style').value, coordsAsRatio: $('ratio').checked }); }).then(function (r) { if (r.error) throw new Error(r.error); return post('/api/save'); }).then(function (r) {
       if (r.editedFiles && confirm('You edited these files by hand:\n\n' + r.editedFiles.join('\n') + '\n\nReplace them with the recorder\'s version? A backup is kept in .tmp/recording-backups.')) return post('/api/save', { replaceEdited: true });
       return r;
     }).then(function (r) {
       if (!r.entries) return toast('Save failed: ' + (r.error || 'unknown error'));
-      var where = r.state.outDir;
-      toast('Saved ' + r.entries.length + ' files\n' + r.entries.map(function (e) {
+      S = r.state; render();
+      // the footer shows where; list only the files that need attention
+      var where = r.state.outDir, own = r.entries.filter(function (e) { return e.status === 'kept' || e.status === 'generated-alongside'; });
+      toast('Saved ' + r.entries.length + ' files.' + (r.state.framework && !own.length ? ' Next: Run saved test.' : '') + own.map(function (e) {
         var name = e.file.indexOf(where) === 0 ? e.file.slice(where.length + 1) : e.file;
-        return name + { written: '', unchanged: ' (unchanged)', kept: ' (kept your file)', overwritten: ' (updated)', 'generated-alongside': ' (your file differs: compare and merge)' }[e.status];
-      }).join('\n'), 7000);
+        return '\n' + name + (e.status === 'kept' ? ' (kept your file)' : ' (your file differs: compare and merge)');
+      }).join(''), own.length ? 7000 : 4000);
     }).catch(function (e) { toast('Save failed: ' + e.message); });
   };
   $('debug').onclick = function () {

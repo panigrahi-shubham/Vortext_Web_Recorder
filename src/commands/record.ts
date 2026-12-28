@@ -148,7 +148,7 @@ export async function runRecord(cmd: 'record' | 'demo', o: RecordOptions): Promi
     }
 
     console.log('');
-    console.log('  TPHub Web Recorder is running');
+    console.log('  Vortex Web Recorder is running');
     console.log(o.openSaved ? `  Editing:    ${o.openSaved} (recording is paused; click Replay in the panel to continue it)` : `  Recording:  ${o.url}`);
     console.log(`  Side panel: ${panel.url}`);
     console.log(`  Output:     ${outDir}`);
