@@ -1,5 +1,9 @@
 # Unreleased
 
+- **Code and "Things to check" from the first step.** Before, the panel showed "Code generation failed" and an empty list until the test had a name. Saving without a name now takes you to the name field.
+- The step list keeps the title of the newest step in view. Before, a step with many details scrolled its own title away.
+- After a run that passed, the log stays closed and the title shows the time.
+- The outline and locator on the website disappear after a click, instead of showing the element as it was before.
 - **Playwright 1.66.1.** After updating, run `npm ci` and `npx playwright install chromium`.
 - **Drop files on an upload area.** Dragging a file from the computer onto the page is now a step, and the saved test drops the file too.
 - **Video if it fails.** Tick it beside **Run saved test**, or use `run --video`: a failed test keeps a video with the pointer and the clicks marked, ready for the bug report. Off by default. Playwright's captions are left out because they print typed passwords.
