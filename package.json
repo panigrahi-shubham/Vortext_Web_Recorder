@@ -4,6 +4,7 @@
   "description": "Smart Playwright recorder that writes Page Objects, resilient locators and suggested assertions",
   "scripts": {
     "record": "tsx src/framework/cli.ts record",
+    "practice": "tsx src/framework/cli.ts record --practice",
     "check": "tsx src/cli.ts check",
     "demo": "tsx src/cli.ts demo",
     "fixture-site": "tsx src/cli.ts serve-fixtures",
@@ -60,6 +61,7 @@
     "playwright.config.ts",
     "tsconfig.qa.json",
     "README.md",
+    "docs/",
     "AI-GUIDE.md",
     "AUTHORING-GUIDE.md",
     "V2-VALIDATION.md",

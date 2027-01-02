@@ -46,7 +46,7 @@
       var li = document.createElement('li');
       li.className = 'inventory-item';
       li.innerHTML =
-        '<img class="item-img" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="' + p.name + ' photo" width="60" height="60">' +
+        '<img class="item-img" src="pictures/' + p.id + '.svg" alt="' + p.name + ' photo" width="60" height="60">' +
         '<div class="item-body"><h2 class="item-name"><a href="item.html?id=' + p.id + '">' + p.name + '</a></h2>' +
         '<p class="item-desc">' + p.desc + '</p>' +
         '<div class="pricebar"><span class="item-price">' + money(p.price) + '</span>' +

@@ -16,3 +16,6 @@ reports/
 dist/
 artifacts/
 *.tgz
+
+# tests recorded on the practice shop
+tests/practice/
