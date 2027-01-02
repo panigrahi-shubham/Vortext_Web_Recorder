@@ -2,6 +2,10 @@
 
 **Use your website, and Vortex writes the test.** Click and type as usual. Vortex records each step in plain words and writes a TypeScript test that runs with [Playwright](https://playwright.dev). You need no code for this, and it works without an account.
 
+[![Watch the complete tutorial on YouTube](docs/images/tutorial.jpg)](https://youtu.be/p43ybmsz8aM)
+
+**[Watch the complete tutorial](https://youtu.be/p43ybmsz8aM)**: 28 minutes, every feature, with chapters.
+
 ![The recorder: steps on the left, the finished test on the right](docs/images/recorder.png)
 
 Version 3.0.0, with Playwright 1.66.1. What is new: [release notes](RELEASE-NOTES.md).
@@ -126,3 +130,7 @@ If the list says "Not checked" or "Disconnected", start `claude` or `gemini` onc
 - [Locator Scout](extension/README.md): a Chrome extension that shows the best locator for any element
 - [Work on Vortex itself](docs/DEVELOPMENT.md)
 - [Vortex Android Recorder](https://github.com/panigrahi-shubham/Vortex-Android-CodeGen): the same idea for Android apps
+
+## Licence
+
+[MIT](LICENSE): free to use, change and share, also at work. It comes without a warranty. The packages that Vortex installs have their own licences.
