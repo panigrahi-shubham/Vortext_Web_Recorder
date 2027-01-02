@@ -5,7 +5,8 @@ import http from 'node:http';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 
-export type Mutation = 'none' | 'classes' | 'text';
+/** A function gets the address and the text of a page or script, and returns what is sent instead. */
+export type Mutation = 'none' | 'classes' | 'text' | ((file: string, body: string) => string);
 
 export interface FixtureServer {
   url: string;
@@ -39,7 +40,8 @@ const CLASS_RENAMES: Array<[RegExp, string]> = [
   [/getElementById\('user-name'\)/g, "getElementById('login-username-v2')"],
 ];
 
-function mutate(body: string, m: Mutation): string {
+function mutate(file: string, body: string, m: Mutation): string {
+  if (typeof m === 'function') return m(file, body);
   if (m === 'classes') {
     let out = body;
     for (const [re, to] of CLASS_RENAMES) out = out.replace(re, to);
@@ -103,7 +105,7 @@ export async function startFixtureServer(port = 0, mutation: Mutation = 'none'):
       }
       const ext = path.extname(full);
       let body: string | Buffer = fs.readFileSync(full);
-      if (ext === '.html' || ext === '.js') body = mutate(body.toString('utf8'), current);
+      if (ext === '.html' || ext === '.js') body = mutate(file, body.toString('utf8'), current);
       res.writeHead(200, { 'content-type': TYPES[ext] ?? 'application/octet-stream', 'cache-control': 'no-store' });
       res.end(body);
     } catch (e) {

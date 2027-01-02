@@ -12,6 +12,6 @@
     "skipLibCheck": true,
     "allowJs": false
   },
-  "include": ["src/**/*.ts", "test/**/*.ts"],
+  "include": ["src/**/*.ts", "test/**/*.ts", "bench/**/*.ts"],
   "exclude": ["node_modules", ".tmp", "examples", "test/**/out/**"]
 }

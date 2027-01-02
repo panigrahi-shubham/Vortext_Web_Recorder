@@ -16,7 +16,8 @@ import { Guesser, type Guess } from '../recorder/guess';
 import { learn, type Model } from '../suggest/next-step';
 import { discoverModules, moduleDirectory } from '../framework/modules';
 import { EditedFilesError, flowsInFolder, frameworkPreview, hostOf, listRecordings, openRecording, recordingDestination, savedFlows, saveRecording, updateRecording, type SavedRecording } from '../framework/saving';
-import { runTests } from '../framework/runner';
+import { runTests, type RunSelection } from '../framework/runner';
+import { projectOverview, runDetail, runEvidence } from './project';
 import { secretValues, type Why } from '../framework/why';
 import { buildModel, stepLabels } from '../codegen/model';
 import { envVarName } from '../codegen/naming';
@@ -51,7 +52,7 @@ export interface Panel {
   close(): Promise<void>;
 }
 
-export interface RunState { running: boolean; code: number | null; output: string; why?: (Why & { /** the steps in the panel that failed, when they are still known */ stepIds?: string[] })[] }
+export interface RunState { running: boolean; code: number | null; output: string; /** set when more than the test in the panel ran */ group?: string; why?: (Why & { /** the steps in the panel that failed, when they are still known */ stepIds?: string[] })[] }
 
 export interface PanelState {
   ai: AiStatus;
@@ -68,6 +69,8 @@ export interface PanelState {
   files: GeneratedFile[];
   genError: string | null;
   needsName: boolean;
+  /** Steps, options or code changed since the last save. */
+  unsaved: boolean;
   outDir: string;
   lastSave: { at: number; report: string } | null;
   clickStyle: string;
@@ -110,6 +113,8 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
   };
   const guesser = new Guesser(session, model, () => broadcast());
   let run: RunState = { running: false, code: null, output: '' };
+  let savedCode: string | null = null; // the files as they were at the last save
+  const codeKey = () => { try { return JSON.stringify([gen.flowName, files().map((f) => [f.path, f.content])]); } catch { return null; } };
   // The steps of the saved test as its numbered comments, so that a failure can point at the step in the panel.
   let savedLabels: { file: string; labels: ReturnType<typeof stepLabels> } | null = null;
   const rememberLabels = () => { savedLabels = savedFile ? { file: savedFile, labels: stepLabels(session.steps, gen) } : null; };
@@ -171,6 +176,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       files: genFiles,
       genError,
       needsName: needsName(),
+      unsaved: savedCode !== null && savedCode !== codeKey(),
       outDir: opts.frameworkRoot && selectedModule ? (() => { try { return recordingDestination(opts.frameworkRoot!, selectedModule, gen.flowName); } catch { return opts.outDir; } })() : path.resolve(opts.outDir),
       lastSave,
       clickStyle: session.defaultClickStyle,
@@ -201,6 +207,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       refreshRecordings();
     } else entries = saveFiles([...files(), recordingFile(session.steps, gen)], opts.outDir, { overwrite: opts.overwrite, cwd: opts.cwd });
     lastSave = { at: Date.now(), report: formatSaveReport(entries) };
+    savedCode = codeKey();
     forget();
     log('Saved:\n' + lastSave.report);
     broadcast();
@@ -221,6 +228,7 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
     savedFile = fs.existsSync(found.file) ? found.file : null;
     opened = { module: found.module, name, savedAt: found.recording.savedAt, editedFiles: found.editedFiles };
     rememberLabels();
+    savedCode = found.editedFiles.length ? null : codeKey();
     run.why?.forEach((w) => { delete w.stepIds; }); // the list shows other steps now
     broadcast();
   };
@@ -298,6 +306,18 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
       }
       if (req.method === 'GET' && p === '/api/state') return json(res, 200, state());
       if (req.method === 'GET' && p === '/api/files') return json(res, 200, files());
+      if (req.method === 'GET' && p.startsWith('/api/project')) {
+        if (!opts.frameworkRoot) return json(res, 404, { error: 'Only a test project has saved tests and results.' });
+        if (p === '/api/project') return json(res, 200, projectOverview(opts.frameworkRoot));
+        const id = String(url.searchParams.get('id'));
+        if (p === '/api/project/run') return json(res, 200, runDetail(opts.frameworkRoot, id));
+        const kind = url.searchParams.get('kind') === 'video' ? 'video' : 'screenshot';
+        const file = p === '/api/project/evidence' ? runEvidence(opts.frameworkRoot, id, Number(url.searchParams.get('test')), kind) : null;
+        if (!file) return json(res, 404, { error: 'This run has no such file.' });
+        res.writeHead(200, { 'content-type': kind === 'video' ? 'video/webm' : 'image/png', 'cache-control': 'no-store', ...(url.searchParams.has('save') ? { 'content-disposition': `attachment; filename="failed-test.${kind === 'video' ? 'webm' : 'png'}"` } : {}) });
+        res.end(fs.readFileSync(file));
+        return;
+      }
       if (req.method === 'GET' && p === '/api/run/screenshot') {
         // only the picture that belongs to a failure of the last run, never a path from the request
         const shot = run.why?.[Number(url.searchParams.get('test'))]?.screenshot;
@@ -415,14 +435,18 @@ export async function startPanel(session: RecorderSession, opts: PanelOptions): 
           broadcast();
           return json(res, 200, state());
         case '/api/run': {
-          if (!opts.frameworkRoot || !savedFile) throw new Error('Save a test before running it.');
+          // one saved test, a module or everything from the Tests window; otherwise the test in the panel
+          const other: RunSelection | null = typeof body.file === 'string' ? { file: body.file } : typeof body.module === 'string' ? { module: body.module } : body.all === true ? {} : null;
+          if (!opts.frameworkRoot || (!other && !savedFile)) throw new Error('Save a test before running it.');
           if (run.running) throw new Error('A test run is already active.');
-          run = { running: true, code: null, output: '' };
+          const selection: RunSelection = other ?? { file: savedFile! };
+          const own = !!selection.file && !!savedFile && path.resolve(opts.frameworkRoot, selection.file) === path.resolve(savedFile);
+          run = { running: true, code: null, output: '', ...(own ? {} : { group: String(body.label ?? 'Saved tests').slice(0, 120) }) };
           const append = (s: string) => { run.output = (run.output + s).slice(-40000); broadcast(); };
-          const saved = savedLabels?.file === savedFile ? savedLabels : null;
+          const saved = own && savedLabels?.file === savedFile ? savedLabels : null;
           const secrets = knownSecrets();
           const elements = new Map(session.steps.map((s) => [s.id, s.target?.code.replace(/^page\./, '')]));
-          void runTests(opts.frameworkRoot, { file: savedFile, video: body.video === true }, append, secrets, secretsForRun().env).then(result => {
+          void runTests(opts.frameworkRoot, { ...selection, video: body.video === true }, append, secrets, secretsForRun().env).then(result => {
             run.code = result.code;
             const same = saved && savedLabels?.file === saved.file; // no other test was opened meanwhile
             run.why = result.why?.map((w) => {

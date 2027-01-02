@@ -12,6 +12,7 @@ export function renderPageClass(cls: PageClassDef, model: FlowModel): string {
 
   lines.push(`import { expect, ${[...types].sort().map((t) => 'type ' + t).join(', ')} } from '@playwright/test';`);
   if (smart.length) lines.push(`import { ${smart.sort().join(', ')} } from '../utils/smart';`);
+  if (body.includes('withFallback(')) lines.push("import { withFallback } from '../utils/fallback';");
   lines.push('');
   lines.push(`export class ${cls.name} {`);
 
@@ -121,5 +122,31 @@ export async function isShown(locator: Locator, timeout = WAIT_MS): Promise<bool
     if (error instanceof Error && error.name === 'TimeoutError') return false;
     throw error;
   }
+}
+`;
+
+export const FALLBACK_TS = `import { test, type Locator } from '@playwright/test';
+
+/** Exactly one visible element: two that match are never a match. */
+const isOne = async (locator: Locator) => (await locator.count()) === 1 && (await locator.isVisible());
+
+/**
+ * Waits for the first locator. Only when it finds nothing for 3 s, and the second one finds exactly one element, the
+ * second one is used. This is never silent: the report shows "fallback locator" with the step.
+ */
+export async function withFallback(first: Locator, second: Locator, step: string): Promise<Locator> {
+  const start = Date.now();
+  while (Date.now() - start < 10_000) {
+    if (await isOne(first)) return first;
+    if (Date.now() - start > 3_000 && (await isOne(second))) {
+      const notes = test.info().annotations;
+      const description = \`\${step}: \${first} found nothing, used \${second}\`;
+      if (!notes.some((n) => n.type === 'fallback locator' && n.description === description)) notes.push({ type: 'fallback locator', description });
+      console.warn('fallback locator: ' + description);
+      return second;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return first; // the action on it fails with the usual message
 }
 `;

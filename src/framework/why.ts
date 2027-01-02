@@ -40,6 +40,8 @@ export interface Why extends Cause {
 }
 
 const strip = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
+/** The code around the failure belongs to other steps too, so words in it say nothing about the cause. */
+const withoutCode = (s: string) => s.split('\n').filter((l) => !/^\s*(?:>\s*)?(?:\d+\s*)?\|/.test(l)).join('\n');
 const SECRET_NAME = /PASSWORD|PASSWD|TOKEN|SECRET|(^|_)OTP($|_)|API_?KEY/i;
 
 export function secretValues(env: NodeJS.ProcessEnv = process.env): string[] {
@@ -61,7 +63,7 @@ export function plainTarget(locator: string): string {
 
 /** The cause that Playwright's own message shows. */
 export function readError(raw: string): Cause {
-  const text = strip(raw);
+  const text = withoutCode(strip(raw));
   let m: RegExpExecArray | null;
   const locator = /^\s*Locator:\s*(.+)$/m.exec(text)?.[1] ?? /waiting for ((?:getBy|locator|frameLocator|page\.).+?)(?: to be \w+)?$/m.exec(text)?.[1];
   const target = locator ? plainTarget(locator) : 'the element';

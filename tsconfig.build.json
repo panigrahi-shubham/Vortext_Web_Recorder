@@ -5,6 +5,7 @@
     "moduleResolution": "Node",
     "rootDir": "src",
     "outDir": "dist",
+    "paths": { "@modelcontextprotocol/server": ["./node_modules/@modelcontextprotocol/server/dist/index.d.cts"], "@modelcontextprotocol/server/stdio": ["./node_modules/@modelcontextprotocol/server/dist/stdio.d.cts"] },
     "noEmit": false,
     "declaration": true
   },

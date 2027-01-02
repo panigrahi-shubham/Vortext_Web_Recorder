@@ -4,6 +4,7 @@
   "description": "Smart Playwright recorder that writes Page Objects, resilient locators and suggested assertions",
   "scripts": {
     "record": "tsx src/framework/cli.ts record",
+    "practice": "tsx src/framework/cli.ts record --practice",
     "check": "tsx src/cli.ts check",
     "demo": "tsx src/cli.ts demo",
     "fixture-site": "tsx src/cli.ts serve-fixtures",
@@ -29,6 +30,7 @@
     "typecheck:extension": "npm --prefix extension run typecheck",
     "prepack": "npm run build",
     "release": "npm run build && node scripts/release.mjs",
+    "bench": "node --import tsx bench/shop/run.ts",
     "test:package": "node scripts/smoke-package.mjs",
     "qa:history": "tsx src/framework/cli.ts history"
   },
@@ -60,6 +62,7 @@
     "playwright.config.ts",
     "tsconfig.qa.json",
     "README.md",
+    "docs/",
     "AI-GUIDE.md",
     "AUTHORING-GUIDE.md",
     "V2-VALIDATION.md",
@@ -68,9 +71,11 @@
     "V4-ROADMAP.md"
   ],
   "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "@playwright/test": "1.66.1",
     "@types/node": "^24.19.2",
     "playwright": "1.66.1",
-    "typescript": "~5.9"
+    "typescript": "~5.9",
+    "zod": "4.6.7"
   }
 }

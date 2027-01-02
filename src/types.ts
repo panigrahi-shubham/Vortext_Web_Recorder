@@ -216,6 +216,8 @@ export interface Step {
   page: StepPage;
   preAssert: boolean;
   optional?: boolean; // "Skip if not shown": for popups that do not always appear
+  /** A second locator. The test uses it only when the first finds nothing, and reports that. Only set for tests of a connected AI. */
+  fallback?: { chain: LocatorChain };
   clickStyle: ClickStyle;
   coords?: { x: number; y: number; vw: number; vh: number };
   modifiers?: ClickModifier[]; // keys held during a click

@@ -36,8 +36,7 @@ function configuration(root: string): { file: string; supportsVideo: boolean } {
   return { file, supportsVideo: fs.readFileSync(file, 'utf8').includes('VORTEX_VIDEO') };
 }
 
-function child(root: string, args: string[], output?: (text: string) => void, env: NodeJS.ProcessEnv = {}): Promise<RunResult> {
-  const config = configuration(root).file;
+function child(root: string, args: string[], output?: (text: string) => void, env: NodeJS.ProcessEnv = {}, config = configuration(root).file): Promise<RunResult> {
   return new Promise(resolve => {
     let combined = '';
     const proc = spawn(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c', config, ...args], {
@@ -57,11 +56,11 @@ function child(root: string, args: string[], output?: (text: string) => void, en
  * List the selected tests. The JSON report goes to its own file, because the project's config may
  * print to the console (dotenv, warnings, console.log) and that output must not end up in the JSON.
  */
-async function discover(root: string, args: string[]): Promise<RunResult & { report: any }> {
+async function discover(root: string, args: string[], config?: string): Promise<RunResult & { report: any }> {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vortex-list-'));
   const file = path.join(directory, 'tests.json');
   try {
-    const result = await child(root, [...args, '--list', '--reporter=json'], undefined, { PLAYWRIGHT_JSON_OUTPUT_FILE: file });
+    const result = await child(root, [...args, '--list', '--reporter=json'], undefined, { PLAYWRIGHT_JSON_OUTPUT_FILE: file }, config);
     const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
     let report: any = null;
     try { report = JSON.parse(text); } catch { /* Playwright failed before reporting: show its console output */ }
@@ -119,14 +118,17 @@ function explainRun(root: string, id: string, output: string, secrets: string[])
   } catch { return []; }
 }
 
+/** A run that is not one of the user's own, such as a verification: its report goes to `directory` and not into the history. */
+export interface PrivateRun { directory: string; config?: string }
+
 /** Serialize framework runs across terminals and panel requests. `secrets` never appear in explanations. `env` is for this run only. */
-export async function runTests(root: string, selection: RunSelection, output?: (text: string) => void, secrets: string[] = [], env: NodeJS.ProcessEnv = {}): Promise<RunResult> {
+export async function runTests(root: string, selection: RunSelection, output?: (text: string) => void, secrets: string[] = [], env: NodeJS.ProcessEnv = {}, apart?: PrivateRun): Promise<RunResult> {
   const args = selectionArgs(root, selection);
   if (selection.video && !configuration(root).supportsVideo) throw new Error('Your playwright.config was made by an older version and cannot record videos. Copy the two "video" lines and the timeout line from the playwright.config.ts of this version.');
   const lockFile = path.join(root, '.framework-run.lock');
   const fd = acquireLock(lockFile);
   try {
-    const { report, ...discovered } = await discover(root, args);
+    const { report, ...discovered } = await discover(root, args, apart?.config);
     if (!report) return { code: discovered.code || 1, output: discovered.output || 'Could not read Playwright discovery results.' };
     let count = 0;
     const walk = (suites: any[]) => suites.forEach(s => { count += (s.specs ?? []).reduce((n: number, spec: any) => n + (spec.tests?.length ?? 0), 0); walk(s.suites ?? []); });
@@ -138,6 +140,11 @@ export async function runTests(root: string, selection: RunSelection, output?: (
     }
     if (discovered.code) return discovered;
     if (selection.list) return { code: 0, output: discovered.output };
+    if (apart) {
+      const result = await child(root, args, output, { ...env, VORTEX_VIDEO: '', VORTEX_REPORT_DIR: apart.directory }, apart.config);
+      const why = result.code && result.code !== 130 ? whyFailed(root, apart.directory, result.output, [...secretValues(), ...secrets]) : [];
+      return { ...result, ...(why.length ? { why } : {}) };
+    }
     const record = beginRun(root, selection);
     let result: RunResult;
     try {
