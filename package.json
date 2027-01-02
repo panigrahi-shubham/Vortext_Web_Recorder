@@ -41,7 +41,7 @@
     "page-object",
     "test-automation"
   ],
-  "author": "Suresh IT Academy",
+  "author": "Shubham Panigrahi",
   "license": "MIT",
   "devDependencies": {
     "fflate": "^0.8.3",
