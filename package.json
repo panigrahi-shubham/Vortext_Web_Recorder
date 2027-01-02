@@ -70,9 +70,11 @@
     "V4-ROADMAP.md"
   ],
   "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "@playwright/test": "1.66.1",
     "@types/node": "^24.19.2",
     "playwright": "1.66.1",
-    "typescript": "~5.9"
+    "typescript": "~5.9",
+    "zod": "4.6.7"
   }
 }

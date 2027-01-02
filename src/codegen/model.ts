@@ -55,6 +55,7 @@ export interface FlowModel {
   typeImports: Set<'Download' | 'Page'>;
   usesAxe: boolean;
   usesOptional: boolean; // some step has "Skip if not shown"
+  usesFallback: boolean; // some step has a second locator
   assets: string[];
   viewport: { width: number; height: number };
   storageState?: string;
@@ -327,7 +328,11 @@ function actionLines(ctx: Ctx, s: Step, root: string, ref: (t: TargetRef) => str
     lines.push(`${root}.once('dialog', (dialog) => dialog.${s.dialog.action}());`);
   }
   const t = s.target;
-  const loc = t && t.kind !== 'coords' ? ref(t) : null;
+  let loc = t && t.kind !== 'coords' ? ref(t) : null;
+  if (loc && s.fallback) {
+    ctx.model.usesFallback = true;
+    loc = `(await withFallback(${loc}, ${renderChain(s.fallback.chain, root)}, ${q(describeStep(s, ctx.opts.baseURL))}))`;
+  }
   const useCoords = (s.clickStyle !== 'locator' || !loc) && !!s.coords && ['click', 'dblclick', 'rightclick'].includes(s.kind);
   const requiresLocator = ['copyText', 'pasteText', 'fill', 'select', 'check', 'uncheck', 'upload', 'hover', 'scrollIntoView', 'drag'].includes(s.kind);
   if ((requiresLocator && !loc) || (s.kind === 'drag' && (!s.target2 || s.target2.kind === 'coords')) || (['click', 'dblclick', 'rightclick'].includes(s.kind) && !loc && !useCoords)) {
@@ -398,7 +403,7 @@ function actionLines(ctx: Ctx, s: Step, root: string, ref: (t: TargetRef) => str
 }
 
 function preAssertLines(ctx: Ctx, s: Step, expr: string | null): string[] {
-  if (!s.preAssert || !expr || s.clickStyle !== 'locator') return [];
+  if (!s.preAssert || !expr || s.fallback || s.clickStyle !== 'locator') return [];
   if (!['click', 'dblclick', 'rightclick', 'fill', 'select', 'check', 'uncheck', 'hover', 'press', 'upload', 'drag'].includes(s.kind)) return [];
   if (s.kind === 'press' && !s.target) return [];
   if (s.kind === 'upload') return [];
@@ -464,6 +469,7 @@ export function buildModel(steps: Step[], opts: GenerateOptions): FlowModel {
     typeImports: new Set(),
     usesAxe: false,
     usesOptional: false,
+    usesFallback: false,
     assets: [],
     viewport: opts.viewport,
     storageState: opts.storageState,

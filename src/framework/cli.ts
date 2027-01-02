@@ -63,6 +63,11 @@ async function main() {
     process.exitCode = result.code;
     return;
   }
+  if (cmd === 'mcp') {
+    const { runMcp } = await import('../mcp/server');
+    await runMcp({ root: path.resolve(str(args, 'project') ?? root), headless: bool(args, 'headless'), url: str(args, 'url'), storageState: str(args, 'storage-state'), testIdAttr: str(args, 'test-id-attr') });
+    return;
+  }
   if (cmd === 'record') {
     if (str(args, 'out')) throw new Error('Framework recordings use a selected module. Use --module, or use npm run record:legacy for the original --out option.');
     const practice = bool(args, 'practice'); // the demo shop of this package, in its own module
@@ -87,7 +92,7 @@ async function main() {
     }).finally(() => shop?.close());
     return;
   }
-  console.log('Vortex QA v3\n  vortex-qa init\n  vortex-qa history [--json]\n  vortex-qa report --run <run-id> [--path]\n  vortex-qa scout --url <url> --selector <unique-css-selector>\n  npm run qa:doctor\n  npm run qa -- modules\n  npm run qa -- record --url https://your-app.example --module my-product\n  npm run qa -- record --module my-product --open saved-test-name\n  npm run practice        (records on the demo shop of this package)\n  npm run qa -- run [--module name | --file tests/module/flow/specs/flow.spec.ts] [--title "case name"] [--list] [--headed] [--video]');
+  console.log('Vortex QA v3\n  vortex-qa init\n  vortex-qa history [--json]\n  vortex-qa report --run <run-id> [--path]\n  vortex-qa scout --url <url> --selector <unique-css-selector>\n  npm run qa:doctor\n  npm run qa -- modules\n  npm run qa -- record --url https://your-app.example --module my-product\n  npm run qa -- record --module my-product --open saved-test-name\n  npm run practice        (records on the demo shop of this package)\n  vortex-qa mcp [--project folder] [--url <url>] [--storage-state file] [--headless]   (for Claude Code, Codex and Gemini CLI, see docs/MCP.md)\n  npm run qa -- run [--module name | --file tests/module/flow/specs/flow.spec.ts] [--title "case name"] [--list] [--headed] [--video]');
   if (cmd && cmd !== 'help') process.exitCode = 1;
 }
 main().catch(e => { console.error(e instanceof Error ? e.message : String(e)); process.exitCode = 1; });
