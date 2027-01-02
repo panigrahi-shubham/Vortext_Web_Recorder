@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vortex QA Recorder</title>
+<title>Vortex Web Recorder</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317473b'/%3E%3Cpath d='M7 9l9 15 9-15' fill='none' stroke='%23f7fbf8' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   /* Modelled on a strip-chart recorder: tinted paper, a drawn trace, red only for the live pen and errors. */
   :root {
@@ -62,9 +63,45 @@
   #modes button + button { border-left: 1px solid var(--rule); }
   #modes button:focus-visible { outline-offset: -2px; }
   #modes button.on { background: var(--act); color: var(--act-ink); }
+  #modeHint { flex: 1 1 260px; }
   .field { display: inline-flex; gap: 6px; align-items: center; color: var(--soft); min-width: 0; }
   .field > select, .field > input { color: var(--ink); }
   #views { display: none; }
+  #moreMenu { margin: 0; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 8px; background: var(--sheet); color: var(--ink); box-shadow: 0 12px 32px rgb(0 0 0 / .22); width: min(360px, calc(100vw - 24px)); inset: auto; }
+  #moreMenu:popover-open { display: grid; gap: 12px; }
+  #moreMenu .field { display: grid; gap: 4px; align-items: stretch; }
+  #moreMenu p { margin: 0; font-size: 13px; color: var(--soft); }
+
+  /* windows: title and buttons stay in view, the middle scrolls */
+  dialog { border: 0; border-radius: 10px; padding: 0; background: var(--sheet); color: var(--ink); width: min(980px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 32px); box-shadow: 0 24px 70px rgb(0 0 0 / .35); }
+  dialog[open] { display: flex; flex-direction: column; }
+  dialog.small { width: min(620px, calc(100vw - 24px)); }
+  dialog::backdrop { background: rgb(10 28 23 / .55); }
+  .dlg-hd, .dlg-ft { flex: none; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 18px; }
+  .dlg-hd { border-bottom: 1px solid var(--rule); } .dlg-ft { border-top: 1px solid var(--rule); }
+  .dlg-hd h2 { font-size: 20px; flex: 1; }
+  .dlg-body { min-height: 0; overflow: auto; padding: 14px 18px 18px; display: grid; gap: 14px; align-content: start; }
+  .dlg-body p { margin: 0; }
+  .dlg-body h3 { margin: 6px 0 0; font-size: 15px; }
+  .dlg-body ul, .dlg-body ol { margin: 0; }
+  .mod { display: flex; gap: 10px; align-items: center; border-bottom: 1px solid var(--rule); padding-bottom: 6px; }
+  .mod h3 { flex: 1; margin: 0; }
+  .test { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+  .test .name { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; display: grid; }
+  .test .name b { font-weight: 600; } .test .name span { font-size: 13px; color: var(--soft); }
+  .stat { font-family: var(--din); font-weight: 600; } .stat.passed { color: var(--strong); } .stat.failed { color: var(--weak); } .stat.other { color: var(--soft); }
+  #results { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 18px; }
+  #runList { display: grid; align-content: start; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+  #runList button { border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; text-align: left; white-space: normal; padding: 9px 12px; display: grid; }
+  #runList button:last-child { border-bottom: 0; } #runList button:focus-visible { outline-offset: -2px; }
+  #runList button.on { background: var(--sel); box-shadow: inset 4px 0 0 var(--act); }
+  #runList span { font-size: 13px; color: var(--soft); }
+  #runDetail { display: grid; gap: 14px; align-content: start; min-width: 0; }
+  #runDetail h3 { margin: 0; font-size: 17px; }
+  #runDetail pre { margin: 8px 0 0; max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--field); padding: 10px 12px; }
+  @media (max-width: 720px) { #results { grid-template-columns: minmax(0, 1fr); } }
+  #helpDlg kbd { font-family: var(--code); font-size: 12px; border: 1px solid var(--rule); border-radius: 4px; padding: 1px 6px; background: var(--field); }
+  #helpDlg li { margin: 4px 0; }
 
   main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(360px, 44%) minmax(0, 1fr); }
   .pane { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
@@ -86,7 +123,7 @@
   .card { position: relative; margin-left: 60px; padding: 8px 12px 9px 0; border-bottom: 1px solid var(--rule); }
   .card.dragging { opacity: .4; }
   .card.failed { box-shadow: -4px 0 0 var(--weak); }
-  .card.failed .top::after { content: "Failed in the last run"; color: var(--weak); font-size: 13px; flex: none; }
+  .card.failed .under::before { content: "Failed in the last run"; display: block; color: var(--weak); font-size: 13px; font-weight: 600; }
   .card.over { box-shadow: 0 -2px 0 var(--act); }
   .card .top { display: flex; gap: 6px; align-items: baseline; }
   .num { font-family: var(--din); font-weight: 600; color: var(--soft); min-width: 22px; text-align: right; user-select: none; }
@@ -99,8 +136,9 @@
   .del { flex: none; border-color: transparent; color: var(--soft); padding: 0 6px; font-size: 13px; }
   .del:hover:not(:disabled) { color: var(--weak); }
   .under { margin-left: 32px; }
-  .loc { font-size: 12px; color: var(--soft); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card.open .loc { white-space: normal; overflow-wrap: anywhere; }
+  .loc { font-size: 12px; color: var(--soft); display: block; overflow-wrap: anywhere; }
+  .tech > summary { color: var(--soft); } .tech[open] > summary { margin-bottom: 10px; }
+  .tech > div { display: grid; gap: 10px; }
   .warn { color: var(--fair); font-size: 13px; }
   .sum { color: var(--soft); font-size: 13px; }
   .card.open .sum { display: none; }
@@ -133,7 +171,7 @@
   .guess:first-child { border-top: 0; }
   .guess kbd { font-family: var(--din); font-weight: 600; width: 22px; height: 22px; line-height: 20px; text-align: center; border: 1px dashed var(--act); border-radius: 50%; }
   .guess .what { overflow-wrap: anywhere; font-weight: 600; }
-  .guess .why { grid-column: 2; color: var(--soft); font-size: 13px; }
+  .guess .why { display: block; border: 0; padding: 0; grid-column: 2; color: var(--soft); font-size: 13px; }
   .guess .why b { color: var(--fair); font-weight: 600; }
   .guess input { grid-column: 2; margin-top: 4px; }
   .guess button { grid-column: 3; grid-row: 1 / span 2; }
@@ -151,8 +189,8 @@
   #output summary { color: var(--soft); }
   #output .bar { padding-top: 8px; }
   #outDir { overflow-wrap: anywhere; }
-  #tabs { flex: none; display: flex; flex-wrap: wrap; gap: 0 4px; padding: 0 12px; border-bottom: 1px solid var(--rule); }
-  .tab { border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 6px 6px 5px; }
+  #tabs { flex: none; display: flex; overflow-x: auto; gap: 0 4px; padding: 0 12px; border-bottom: 1px solid var(--rule); }
+  .tab { flex: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 6px 6px 5px; }
   .tab .dir { color: var(--soft); }
   .tab.on { border-bottom-color: var(--act); font-weight: 600; }
   .tab.edited::after { content: " (edited)"; color: var(--fair); font-weight: 400; }
@@ -171,11 +209,12 @@
   #aiStatus, #aiMessage { overflow-wrap: anywhere; }
 
   /* result of the last run, then the two actions that finish the job */
-  #runPanel { flex: none; background: var(--sheet); border-top: 1px solid var(--rule); }
+  #runPanel { flex: none; background: var(--sheet); border-top: 1px solid var(--rule); max-height: 56vh; overflow: auto; }
+  #runPanel > .bar { position: sticky; top: 0; z-index: 1; background: var(--sheet); }
   #runPanel .bar { padding: 8px 16px; }
   #runTitle.pass { color: var(--strong); } #runTitle.fail { color: var(--weak); }
-  #runOutput { margin: 0; max-height: 26vh; overflow: auto; padding: 0 16px 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
-  #why { max-height: 44vh; overflow: auto; padding: 0 16px 12px; display: grid; gap: 12px; }
+  #runOutput { margin: 0; padding: 0 16px 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+  #why { padding: 0 16px 12px; display: grid; gap: 12px; }
   .why { border-left: 3px solid var(--weak); padding-left: 12px; display: flex; gap: 16px; align-items: flex-start; }
   .why > div { flex: 1; min-width: 0; display: grid; gap: 6px; overflow-wrap: anywhere; }
   .why h3 { margin: 0; font-size: 15px; }
@@ -199,7 +238,7 @@
   footer button { padding: 6px 14px; }
   footer label { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; } footer label[hidden] { display: none; }
   @media (max-width: 640px) { footer { flex-wrap: wrap; } #saveState { flex-basis: 100%; } }
-  #toast { position: fixed; right: 16px; bottom: 68px; z-index: 2; background: var(--ink); color: var(--paper); padding: 10px 14px; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; display: none; max-width: min(560px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; }
+  #toast { position: fixed; inset: 10px auto auto 50%; transform: translateX(-50%); margin: 0; border: 0; background: var(--ink); color: var(--paper); padding: 10px 14px; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; display: none; max-width: min(560px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; }
 
   @media (prefers-reduced-motion: no-preference) {
     #trace .live.on { animation: pen 1.6s ease-in-out infinite; }
@@ -220,27 +259,33 @@
 <body data-view="steps">
 <header>
   <div class="bar">
-    <h1>Vortex QA Recorder</h1>
+    <h1>Vortex</h1>
     <span id="status" class="recording" role="status">Recording</span>
     <span id="url" class="soft"></span>
-    <span class="soft optional">Page object <b id="pageObject">none yet</b></span>
-    <span class="soft optional" title="How long the page took to become quiet after the last step">Settled in <b id="settle">–</b></span>
-    <button id="debug" class="quiet" title="Save the page's DOM, a screenshot and the locator ranking to disk">Debug snapshot</button>
+    <button id="openTests" hidden title="Saved tests: open and run them">Tests</button>
+    <button id="openResults" hidden title="What earlier runs found">Results</button>
+    <button id="openMore" popovertarget="moreMenu">More ▾</button>
+    <button id="openHelp" title="How to record a test (?)">Help</button>
   </div>
   <div class="bar">
     <div id="modes" role="group" aria-label="What a click in the website does"></div>
-    <label class="field">New clicks use <select id="clickStyle">
-      <option value="locator">Locator</option>
-      <option value="fallback">Locator, then point</option>
-      <option value="coords">Point only</option>
-    </select></label>
+    <span id="modeHint" class="soft"></span>
   </div>
-  <div id="modeHint" class="soft"></div>
 </header>
+<div id="moreMenu" popover>
+  <label class="field">How new clicks find their element <select id="clickStyle">
+    <option value="locator">By locator (best)</option>
+    <option value="fallback">By locator, then by position</option>
+    <option value="coords">By position only</option>
+  </select></label>
+  <div><button id="debug">Save a debug snapshot</button></div>
+  <p>The page as the recorder sees it: its code, a picture and all locators. Useful when a step is recorded wrongly.</p>
+  <p>This page is <b id="pageObject">none yet</b> in the code. It became quiet after <b id="settle">–</b>.</p>
+</div>
 <div id="views" role="group" aria-label="View"><button data-view="steps" class="on">Steps</button><button data-view="code">Test and code</button></div>
 <main>
   <section class="pane" id="stepsPane" aria-labelledby="stepsTitle">
-    <div class="bar"><h2 id="stepsTitle">Steps</h2><span class="soft optional" title="Editing a step changes the saved code. It does not repeat the step in the browser.">Edits change the code, not the browser</span><span class="grow"></span><button id="undo">Undo</button><button id="clear">Clear</button></div>
+    <div class="bar"><h2 id="stepsTitle">Steps</h2><span class="grow"></span><button id="undo">Undo</button><button id="clear">Clear</button></div>
     <div id="replayBar" hidden><span id="replayText" role="status"></span><div class="bar"><button id="replayStart" class="primary">Replay steps in browser</button><button id="replaySkip">I did this step by hand</button><button id="replayStop">Stop</button></div></div>
     <div id="steps"><div class="empty">Waiting for the recorder…</div></div>
     <section id="guesses" aria-labelledby="guessTitle" hidden>
@@ -305,7 +350,37 @@
   <button id="reviewOpen" aria-expanded="false" aria-controls="review" hidden></button>
   <button id="save" class="primary">Save files</button><label id="videoLabel" hidden title="The video shows the clicks. The test runs a little slower."><input type="checkbox" id="video"> Video if it fails</label><button id="runSaved" hidden>Run saved test</button>
 </footer>
-<div id="toast" role="status"></div>
+<dialog id="testsDlg" aria-labelledby="testsTitle">
+  <div class="dlg-hd"><h2 id="testsTitle">Tests</h2><button id="testsRefresh">Refresh</button><button data-close>Close</button></div>
+  <div class="dlg-body" id="testsBody"></div>
+  <div class="dlg-ft"><button id="runAll" class="primary">Run all tests</button><span class="soft">The result appears at the bottom of the recorder, and stays in Results.</span></div>
+</dialog>
+<dialog id="resultsDlg" aria-labelledby="resultsTitle">
+  <div class="dlg-hd"><h2 id="resultsTitle" tabindex="-1" style="outline:0">Results</h2><select id="runFilter" aria-label="Show"><option value="">All results</option><option value="failed">Failed</option><option value="passed">Passed</option></select><button id="resultsRefresh">Refresh</button><button data-close>Close</button></div>
+  <div class="dlg-body"><div id="results"><div id="runList"></div><div id="runDetail"></div></div></div>
+</dialog>
+<dialog id="helpDlg" class="small" aria-labelledby="helpTitle">
+  <div class="dlg-hd"><h2 id="helpTitle">How to record a test</h2><button data-close>Close</button></div>
+  <div class="dlg-body">
+    <ol>
+      <li>Use the website in the other window. Every click and every text becomes a step here.</li>
+      <li>Choose <b>Assert</b>, then click a text that proves the website did the right thing. A test without a check proves very little.</li>
+      <li>Type a <b>test name</b> and press <b>Save files</b>.</li>
+      <li>Press <b>Run saved test</b>. If it fails, the reason is shown with <b>Fix this step</b>.</li>
+    </ol>
+    <h3>What a click in the website does</h3>
+    <ul id="helpModes"></ul>
+    <h3>Good to know</h3>
+    <ul>
+      <li>Changing a step here changes the test. It does not repeat the step in the website.</li>
+      <li>Open a step to choose its checks, or to tick <b>Skip if not shown</b> for a popup that only appears sometimes.</li>
+      <li>The number beside a step, from 0 to 100, says how well the test will find its element again.</li>
+      <li>Passwords are never saved. The test reads them from a variable.</li>
+      <li>Keys: <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> take a suggested next step, <kbd>?</kbd> opens this help.</li>
+    </ul>
+  </div>
+</dialog>
+<div id="toast" role="status" popover="manual"></div>
 <script>
 (function () {
   // grouped by what they are for: record, check, move, stop
@@ -333,6 +408,7 @@
     var t = $('toast');
     t.textContent = msg;
     t.style.display = 'block';
+    try { t.hidePopover(); t.showPopover(); } catch (e) { /* older browser: it still shows */ }
     clearTimeout(toast.timer);
     toast.timer = setTimeout(function () { t.style.display = 'none'; }, ms || 4000);
   }
@@ -423,22 +499,22 @@
       '<button class="title" data-act="toggle" aria-expanded="false">' + esc(describe(s)) + '</button>' +
       (s.target ? '<span class="score ' + color(s.target.score) + '" title="Locator strength, out of 100">' + s.target.score + '</span>' : '') +
       (i > 0 ? '<button class="del" data-act="delete" title="Delete step" aria-label="Delete step ' + (i + 1) + '">✕</button>' : '') + '</div><div class="under">';
-    if (s.target) h += '<code class="loc">' + esc(s.target.kind === 'coords' ? 'Clicks a point on the page (no unique locator)' : s.target.code) + '</code>';
-    (s.warnings || []).forEach(function (w) { h += '<div class="warn">' + esc(w) + '</div>'; });
+    if (s.target && s.target.kind === 'coords') h += '<div class="warn">Clicks a position on the page, because nothing identifies this element.</div>';
+    (s.warnings || []).forEach(function (w) { h += /^looks like a secret/.test(w) ? '<div class="settle">Not saved. The test reads it from a TEST_* variable.</div>' : '<div class="warn">' + esc(w) + '</div>'; });
     var checks = s.suggestions || [];
     var on = checks.filter(function (g) { return g.accepted; }).length;
     if (checks.length) h += '<div class="sum">' + checks.length + ' suggested check' + (checks.length > 1 ? 's' : '') + ', ' + (on || 'none') + ' on</div>';
     if (s.comment) h += '<div class="sum">Note: ' + esc(s.comment) + '</div>';
     h += '<div class="body" hidden>';
-    var row = [];
+    var row = [], tech = [];
     if (s.kind === 'fill') {
       if (!s.secret) h += '<label class="wide">Text <textarea data-act="value" aria-label="Recorded text" rows="2">' + esc(s.value || '') + '</textarea></label>';
-      else h += '<label class="wide">Replace secret <input type="password" data-act="value" autocomplete="new-password" placeholder="Enter a replacement secret"></label><span class="settle">Never saved. The test reads it from a TEST_* environment variable.</span>';
-      row.push('<label>Entry method <select data-act="inputMode">' + [['fill','Replace / paste'],['type','Type characters'],['append','Append']].map(function (m) { return '<option value="'+m[0]+'"'+((s.inputMode||'fill')===m[0]?' selected':'')+'>'+m[1]+'</option>'; }).join('') + '</select></label>');
-      row.push('<label>Typing delay (ms) <input type="number" min="0" max="1000" data-act="typingDelay" value="' + (s.typingDelay || 0) + '"></label>');
+      else h += '<label class="wide">Replace secret <input type="password" data-act="value" autocomplete="new-password" placeholder="Enter a replacement secret"></label>';
+      tech.push('<label>Entry method <select data-act="inputMode">' + [['fill','Replace / paste'],['type','Type characters'],['append','Append']].map(function (m) { return '<option value="'+m[0]+'"'+((s.inputMode||'fill')===m[0]?' selected':'')+'>'+m[1]+'</option>'; }).join('') + '</select></label>');
+      tech.push('<label>Typing delay (ms) <input type="number" min="0" max="1000" data-act="typingDelay" value="' + (s.typingDelay || 0) + '"></label>');
     }
     if (s.coords) {
-      row.push('<label>Click by <select data-act="style">' + ['locator', 'fallback', 'coords'].map(function (v) {
+      tech.push('<label>Click by <select data-act="style">' + ['locator', 'fallback', 'coords'].map(function (v) {
         return '<option value="' + v + '"' + (s.clickStyle === v ? ' selected' : '') + '>' + { locator: 'locator', fallback: 'locator, then point', coords: 'point only' }[v] + '</option>';
       }).join('') + '</select></label>');
     }
@@ -446,34 +522,44 @@
       row.push('<label>Dialog "' + esc(s.dialog.message.slice(0, 30)) + '" <select data-act="dialog"><option value="accept"' + (s.dialog.action === 'accept' ? ' selected' : '') + '>accept</option><option value="dismiss"' + (s.dialog.action === 'dismiss' ? ' selected' : '') + '>dismiss</option></select></label>');
     }
     if (s.target && s.kind !== 'assert' && s.kind !== 'waitVisible' && s.kind !== 'waitHidden') {
-      row.push('<label title="Pre-assertion"><input type="checkbox" data-act="pre"' + (s.preAssert ? ' checked' : '') + '> Check the element is ready first</label>');
+      tech.push('<label title="Pre-assertion"><input type="checkbox" data-act="pre"' + (s.preAssert ? ' checked' : '') + '> Check the element is ready first</label>');
     }
     if (canBeOptional(s)) {
       row.push('<label title="For popups, cookie banners and offers that do not always appear. The test waits up to 3 seconds, then goes on without this step."><input type="checkbox" data-act="optional"' + (s.optional ? ' checked' : '') + '> Skip if not shown (popups)</label>');
     }
-    if (row.length) h += '<div class="row">' + row.join('') + '</div>';
-    if (s.alternatives && s.alternatives.length) {
-      h += '<label class="wide">Other locators <select data-act="alt"><option value="">Keep the current one</option>' + s.alternatives.map(function (a, k) {
-        return '<option value="' + k + '">' + a.score + '  ' + esc(a.code.replace(/^page\./, '')) + '</option>';
-      }).join('') + '</select></label>';
-    }
-    h += locatorHelp(s);
     if (checks.length) {
       h += '<div class="sugs"><div class="h">Suggested checks</div>' + checks.map(function (g) {
         var code = g.assertion.target ? g.assertion.target.code : 'page';
-        return '<label class="sug"><input type="checkbox" data-act="sug" data-sid="' + esc(g.id) + '"' + (g.accepted ? ' checked' : '') + '><span>' + esc(g.label) +
-          '<code>' + esc(g.assertion.type + ' on ' + code) + '</code></span></label>';
+        return '<label class="sug" title="' + esc(g.assertion.type + ' on ' + code) + '"><input type="checkbox" data-act="sug" data-sid="' + esc(g.id) + '"' + (g.accepted ? ' checked' : '') + '><span>' + esc(g.label) + '</span></label>';
       }).join('') + '</div>';
     }
+    if (row.length) h += '<div class="row">' + row.join('') + '</div>';
     h += '<label class="wide">Note <input type="text" class="note" data-act="note" placeholder="Becomes a comment in the code" value="' + esc(s.comment || '') + '"></label>';
+    if (i > 0) h += '<div class="row"><button data-act="duplicate">Duplicate step</button></div>';
+    var find = '';
+    if (s.target && s.target.kind !== 'coords') find += '<code class="loc">' + esc(s.target.code) + '</code>';
+    if (tech.length) find += '<div class="row">' + tech.join('') + '</div>';
+    if (s.alternatives && s.alternatives.length) {
+      find += '<label class="wide">Other locators <select data-act="alt"><option value="">Keep the current one</option>' + s.alternatives.map(function (a, k) {
+        return '<option value="' + k + '">' + a.score + '  ' + esc(a.code.replace(/^page\./, '')) + '</option>';
+      }).join('') + '</select></label>';
+    }
+    find += locatorHelp(s);
     var last = [];
     if (s.target && s.target.code) last.push('<button data-act="copyLocator">Copy locator</button>');
-    if (i > 0) last.push('<button data-act="duplicate">Duplicate step</button>');
     if (s.settleMs !== undefined && s.kind !== 'fill') last.push('<span class="settle">Page settled in ' + (s.settleMs / 1000).toFixed(2) + ' s' + (s.settleTimedOut ? ' (timed out)' : '') + '</span>');
-    if (last.length) h += '<div class="row">' + last.join('') + '</div>';
+    if (last.length) find += '<div class="row">' + last.join('') + '</div>';
+    if (find) h += '<details class="tech"' + (techOpen(s) ? ' open' : '') + '><summary>' + (s.target ? 'How the test finds it' : 'Details') + '</summary><div>' + find + '</div></details>';
     card.innerHTML = h + '</div></div>';
     return card;
   }
+  // folded, unless the step failed, its locator is weak, or the user opened it
+  var techChoice = {};
+  function techOpen(s) { return techChoice[s.id] !== undefined ? techChoice[s.id] : !!better[s.id] || failedSteps().indexOf(s.id) >= 0 || !!(s.target && s.target.score < 45); }
+  $('steps').addEventListener('click', function (e) {
+    var head = e.target.closest('.tech > summary');
+    if (head) techChoice[head.closest('.card').dataset.id] = !head.parentElement.open;
+  });
   function setOpen(card, open) {
     card.classList.toggle('open', open);
     card.querySelector('.body').hidden = !open;
@@ -553,7 +639,7 @@
     S.steps.forEach(function (s, i) {
       var card = editing;
       if (!editing || editing.dataset.id !== s.id) {
-        var key = JSON.stringify(s) + i + JSON.stringify(better[s.id] || null);
+        var key = JSON.stringify(s) + i + JSON.stringify(better[s.id] || null) + techOpen(s);
         var cached = cardCache[s.id];
         card = cached && cached.key === key ? cached.el : stepCard(s, i);
         cardCache[s.id] = { key: key, el: card };
@@ -644,7 +730,7 @@
   $('guessList').addEventListener('mouseleave', function () { point(null); });
   $('guessList').addEventListener('focusout', function () { point(null); });
   document.addEventListener('keydown', function (e) {
-    if (!/^[1-3]$/.test(e.key) || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('guesses').hidden || e.target.closest('input:not([type=checkbox]), textarea, select')) return;
+    if (document.querySelector('dialog[open]') || !/^[1-3]$/.test(e.key) || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('guesses').hidden || e.target.closest('input:not([type=checkbox]), textarea, select')) return;
     var li = document.querySelectorAll('.guess')[e.key - 1];
     if (!li) return;
     e.preventDefault();
@@ -721,18 +807,21 @@
     $('aiConfigure').disabled=ai.busy;$('aiClear').disabled=ai.busy;$('aiPreviewButton').disabled=ai.busy;$('aiTask').disabled=ai.busy;
   }
   var whyShown = '';
-  function renderWhy(run) {
-    var list = !run.running && run.why || [];
-    var html = list.map(function (w, i) {
+  /** One explained failure. `files` is the address of its picture and video; `id` is set for an earlier run. */
+  function whyHtml(w, i, files, fix) {
       return '<div class="why"><div><h3>' + esc(w.title) + '</h3>' +
         (w.symptom ? '<p>After that: ' + esc(w.symptom) + '.</p>' : '') +
         (w.step ? '<p>Failed at step <b>' + esc(w.step) + '</b></p>' : '') +
         (w.expected !== undefined && w.actual !== undefined ? '<p>Expected: ' + esc(w.expected) + '<br>Actual: ' + esc(w.actual) + '</p>' : '') +
         '<p>' + esc(w.hint) + '</p>' +
         (w.site.length ? '<p class="soft">Errors from the website during this test:</p><ul>' + w.site.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' : '') +
-        '<div class="row">' + (w.stepIds ? '<button class="primary" data-fixstep="' + esc(w.stepIds[0]) + '">Fix this step</button>' : '') + '<button' + (w.stepIds ? '' : ' class="primary"') + ' data-bug="' + i + '">Copy bug report</button>' + (w.video ? '<a href="/api/run/video?test=' + i + '" target="_blank">Watch the video</a><a href="/api/run/video?save&amp;test=' + i + '">Save the video</a>' : '') + '</div></div>' +
-        (w.screenshot ? '<a href="/api/run/screenshot?test=' + i + '" target="_blank" title="Open the screenshot"><img src="/api/run/screenshot?test=' + i + '&amp;at=' + encodeURIComponent(w.startedAt) + '" alt="The page when the test failed"></a>' : '') + '</div>';
-    }).join('');
+        '<div class="row">' + (w.stepIds && !fix ? '<button class="primary" data-fixstep="' + esc(w.stepIds[0]) + '">Fix this step</button>' : fix ? '<button class="primary" ' + fix + '>Fix this step</button>' : '') + '<button' + (w.stepIds || fix ? '' : ' class="primary"') + ' data-bug="' + i + '">Copy bug report</button>' + (w.video ? '<a href="' + files('video', i) + '" target="_blank">Watch the video</a><a href="' + files('video', i) + '&amp;save">Save the video</a>' : '') + '</div></div>' +
+        (w.screenshot ? '<a href="' + files('screenshot', i) + '" target="_blank" title="Open the screenshot"><img src="' + files('screenshot', i) + '&amp;at=' + encodeURIComponent(w.startedAt) + '" alt="The page when the test failed"></a>' : '') + '</div>';
+  }
+  function renderWhy(run) {
+    var list = !run.running && run.why || [];
+    var many = list.length > 1;
+    var html = list.map(function (w, i) { return (many ? '<h2>' + esc(w.test || w.file) + '</h2>' : '') + whyHtml(w, i, function (kind, k) { return '/api/run/' + kind + '?test=' + k; }); }).join('');
     // unchanged results keep their scroll position, and the technical details stay as the user left them
     var shown = (run.running ? 'running' : run.code) + html;
     if (shown === whyShown) return;
@@ -745,6 +834,11 @@
   function passedIn(output) {
     var m = /\d+ passed \(([\d.]+)(ms|s|m)\)/.exec(output);
     return m ? ' in ' + m[1] + ' ' + (m[2] === 'm' ? 'min' : m[2]) : '';
+  }
+  var wasRunning = false;
+  function groupResult(run) {
+    var n = function (word) { var m = new RegExp('^\\s*(\\d+) ' + word + '\\b', 'm').exec(run.output); return m ? m[1] + ' ' + word : ''; };
+    return [n('failed'), n('flaky'), n('passed')].filter(Boolean).join(', ') || (run.code === 0 ? 'passed' : 'failed');
   }
   function renderReplay(fw) {
     var r = fw.replay;
@@ -794,9 +888,17 @@
       renderReplay(fw);
       $('runSaved').disabled = !fw.savedFile || fw.run.running;
       $('runSaved').title = fw.savedFile || 'Save a test first';
-      $('savedPath').textContent = $('savedPath').title = fw.savedFile || '';
+      var file = fw.savedFile || '';
+      $('savedPath').title = file;
+      $('savedPath').textContent = file.slice(Math.max(0, file.search(/tests[\\/][^\\/]+[\\/][^\\/]+[\\/]specs[\\/]/)));
+      $('openTests').hidden = $('openResults').hidden = false;
+      var ready = !!fw.savedFile && !S.unsaved; // the next thing to do is the dark button
+      $('save').classList.toggle('primary', !ready);
+      $('runSaved').classList.toggle('primary', ready);
+      if (wasRunning && !fw.run.running && $('testsDlg').open) loadTests();
+      wasRunning = fw.run.running;
       $('runPanel').hidden = runHidden || (!fw.run.running && !fw.run.output);
-      $('runTitle').textContent = fw.run.running ? 'Running the saved test' : fw.run.code === 0 ? 'Test passed' + passedIn(fw.run.output) : 'Test failed';
+      $('runTitle').textContent = fw.run.group ? fw.run.group + ': ' + (fw.run.running ? 'running' : groupResult(fw.run)) : fw.run.running ? 'Running the saved test' : fw.run.code === 0 ? 'Test passed' + passedIn(fw.run.output) : 'Test failed';
       $('runTitle').className = fw.run.running ? '' : fw.run.code === 0 ? 'pass' : 'fail';
       renderWhy(fw.run);
       $('runOutput').textContent = (fw.run.running || fw.run.code === null ? '' : 'Runner exit code: ' + fw.run.code + '\n') + fw.run.output.replace(/\x1b\[[0-9;]*m/g, ''); // terminal colours
@@ -835,7 +937,7 @@
       b.setAttribute('aria-pressed', String(on));
       if (on) $('modeHint').textContent = b.title;
     });
-    $('saveInfo').textContent = fw && !fw.module ? 'Choose a module before saving.' : S.lastSave ? 'Last saved ' + new Date(S.lastSave.at).toLocaleTimeString() : 'Not saved yet.';
+    $('saveInfo').textContent = fw && !fw.module ? 'Choose a module before saving.' : S.unsaved ? 'The last changes are not saved yet.' : S.lastSave ? 'Saved at ' + new Date(S.lastSave.at).toLocaleTimeString() : fw && fw.savedFile ? 'Saved test, not changed.' : 'Not saved yet.';
     renderSteps();
     renderReview();
     renderGuesses();
@@ -911,7 +1013,7 @@
     if (f) { if (S.steps.some(function (s) { return s.id === f.dataset.fixstep; })) $('runPanel').classList.add('small'); return goToStep(f.dataset.fixstep); }
     var b = e.target.closest('[data-bug]');
     if (!b) return;
-    navigator.clipboard.writeText(S.framework.run.why[b.dataset.bug].report).then(function () { toast('Bug report copied. Paste it into your bug tracker, then attach the screenshot.'); }, function () { toast('Copy failed. The same text is saved as bug-report-' + (Number(b.dataset.bug) + 1) + '.txt in the run folder.'); });
+    copyReport(S.framework.run.why, b.dataset.bug);
   };
   $('reviewOpen').onclick = function () { $('review').hidden = !$('review').hidden; renderReview(); };
   $('reviewHide').onclick = function () { $('review').hidden = true; renderReview(); $('reviewOpen').focus(); };
@@ -939,17 +1041,20 @@
   $('video').onchange = function () { try { localStorage.setItem('vortex.video', this.checked ? '1' : '0'); } catch (e) {} };
   $('runSaved').onclick = function () { runHidden = false; $('runPanel').classList.remove('small'); post('/api/run', { video: $('video').checked }).then(function (r) { if(r.error) toast(r.error); }); };
   $('openSaved').onclick = function () {
-    var name = $('savedTests').value;
-    if (!name) return;
-    if (S.steps.length > 1 && !confirm('Open this saved test? Steps and code edits you have not saved are discarded.')) return;
+    if ($('savedTests').value) openTest(S.framework.module, $('savedTests').value);
+  };
+  function openTest(module, name) {
+    var saved = (S.lastSave || S.framework.opened) && !S.unsaved && !codeDirty;
+    if (S.steps.length > 1 && !saved && !confirm('Open this saved test? Steps and code edits you have not saved are discarded.')) return Promise.resolve(false);
     codeDirty = false; showEditor(false);
-    post('/api/recordings/open', { name: name }).then(function (r) {
+    return (S.framework.module === module ? Promise.resolve({}) : post('/api/module', { module: module })).then(function (r) { return r.error ? r : post('/api/recordings/open', { name: name }); }).then(function (r) {
       if (r.error) return toast(r.error);
       S = r; render();
       var edited = r.framework.opened.editedFiles;
       if (edited.length) toast('Edited by hand since the last save:\n' + edited.join('\n') + '\nSaving here will ask before replacing them.', 9000);
+      return true;
     });
-  };
+  }
   function replay(action) { post('/api/replay', { action: action }).then(function (r) { if (r.error) toast(r.error); }); }
   $('replayStart').onclick = function () { replay('start'); };
   $('replaySkip').onclick = function () { replay('skip'); };
@@ -1051,6 +1156,127 @@
     showEditor(true);
     $('codeEditor').dataset.path=currentFile;$('codeEditor').value=text;codeDirty=true;codeEditStatus('Unapplied AI proposal. Review it before saving.');$('codeEditor').focus();
   };
+  // ---- windows: Tests, Results, Help, and the More menu
+  function get(path) { return fetch(path).then(function (r) { return r.json(); }); }
+  function when(iso) {
+    var d = new Date(iso), today = new Date().toDateString() === d.toDateString();
+    return (today ? 'today' : d.toLocaleDateString()) + ' at ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  function took(ms) { return ms === null ? '' : ' in ' + (ms < 60000 ? (ms / 1000).toFixed(1) + ' s' : Math.round(ms / 60000) + ' min'); }
+  function spaced(name) { return name.replace(/-/g, ' '); }
+  function openDialog(id) { $('moreMenu').hidePopover(); if (!$(id).open) $(id).showModal(); }
+  Array.prototype.forEach.call(document.querySelectorAll('dialog'), function (d) {
+    d.addEventListener('click', function (e) { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
+  });
+  var project = null;
+  function loadTests() {
+    return get('/api/project').then(function (r) {
+      if (r.error) return toast(r.error);
+      project = r;
+      var busy = S.framework && S.framework.run.running;
+      $('runAll').disabled = !r.tests.length || busy;
+      $('testsBody').innerHTML = !r.tests.length ? '<p class="soft">No saved tests yet. Record something, give it a name and press <b>Save files</b>.</p>' : r.modules.map(function (m) {
+        var mine = r.tests.filter(function (t) { return t.module === m; });
+        if (!mine.length) return '';
+        return '<section><div class="mod"><h3>' + esc(spaced(m)) + '</h3>' + (mine.length > 1 ? '<button data-runmodule="' + esc(m) + '"' + (busy ? ' disabled' : '') + '>Run these ' + mine.length + '</button>' : '') + '</div>' + mine.map(function (t) {
+          var l = t.last, k = r.tests.indexOf(t);
+          return '<div class="test"><div class="name"><b>' + esc(t.title) + '</b><span>' + (l ? '<span class="stat ' + (l.passed ? 'passed">Passed' : 'failed">Failed') + '</span>' + took(l.ms) + ', ' + when(l.at) + (l.old ? ', before the last change' : '') : 'Not run yet') + ' · ' + t.steps + ' steps</span></div>' +
+            (l && !l.passed ? '<button data-why="' + esc(l.id) + '">Why?</button>' : '') + '<button data-opentest="' + k + '">Open</button><button data-runtest="' + k + '"' + (busy ? ' disabled' : '') + '>Run</button></div>';
+        }).join('') + '</section>';
+      }).join('');
+    });
+  }
+  function runSaved(what, label) {
+    runHidden = false;
+    $('runPanel').classList.remove('small');
+    what.label = label;
+    what.video = $('video').checked;
+    return post('/api/run', what).then(function (r) { if (r.error) return toast(r.error); $('testsDlg').close(); });
+  }
+  $('openTests').onclick = function () { loadTests().then(function () { openDialog('testsDlg'); }); };
+  $('testsRefresh').onclick = loadTests;
+  $('runAll').onclick = function () { runSaved({ all: true }, 'All tests'); };
+  $('testsBody').onclick = function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.why) return showResults(b.dataset.why);
+    if (b.dataset.runmodule) return runSaved({ module: b.dataset.runmodule }, 'Tests of ' + spaced(b.dataset.runmodule));
+    var t = project.tests[b.dataset.runtest || b.dataset.opentest];
+    if (b.dataset.runtest) return runSaved({ file: t.file }, t.title);
+    openTest(t.module, t.name).then(function (ok) { if (ok) $('testsDlg').close(); });
+  };
+  var runShown = null;
+  function showResults(id) {
+    if (id) $('runFilter').value = '';
+    return get('/api/project').then(function (r) {
+      if (r.error) return toast(r.error);
+      project = r;
+      $('testsDlg').close();
+      openDialog('resultsDlg');
+      $('resultsTitle').focus();
+      runShown = id || (r.runs[0] && r.runs[0].id);
+      drawRuns();
+    });
+  }
+  function drawRuns() {
+    var want = $('runFilter').value, runs = project.runs.filter(function (x) { return !want || x.status === want; });
+    if (!runs.some(function (x) { return x.id === runShown; })) runShown = runs.length ? runs[0].id : null;
+    $('runList').hidden = !runs.length;
+    $('runList').innerHTML = runs.map(function (x) {
+      var on = x.id === runShown, word = { passed: 'Passed', failed: 'Failed', interrupted: 'Stopped', running: 'Not finished' }[x.status];
+      return '<button data-run="' + esc(x.id) + '" aria-pressed="' + on + '"' + (on ? ' class="on"' : '') + '><b>' + esc(x.what) + '</b><span><span class="stat ' + (x.status === 'passed' || x.status === 'failed' ? x.status : 'other') + '">' + word + '</span>' + took(x.ms) + ', ' + when(x.at) + '</span></button>';
+    }).join('');
+    if (!runShown) { $('runDetail').innerHTML = '<p class="soft">' + (want ? 'No ' + want + ' runs.' : 'No runs yet. Save a test, then press <b>Run saved test</b>.') + '</p>'; return; }
+    var id = runShown, run = runs.filter(function (x) { return x.id === id; })[0];
+    get('/api/project/run?id=' + encodeURIComponent(id)).then(function (r) {
+      if (id !== runShown) return;
+      if (r.error) { $('runDetail').innerHTML = '<p>' + esc(r.error) + '</p>'; return; }
+      runWhy = r.why;
+      var files = function (kind, k) { return '/api/project/evidence?kind=' + kind + '&amp;test=' + k + '&amp;id=' + encodeURIComponent(id); };
+      $('runDetail').innerHTML = '<h3>' + esc(run.what) + '</h3>' + (run.status === 'passed' ? '<p class="stat passed">Passed' + took(run.ms) + '</p>' : '') +
+        r.why.map(function (w, i) {
+          // for steps written as one call, such as a sign-in, a failed check belongs to the last of them
+          // the step can be opened when the test is still the one that ran
+          var t = project.tests.findIndex(function (x) { return x.file === w.file && x.savedAt <= run.at; }), n = /^(\d+)(?:-(\d+))?\./.exec(w.step || '');
+          return (r.why.length > 1 ? '<h3>' + esc(w.test || w.file) + '</h3>' : '') + whyHtml(w, i, files, t >= 0 && n ? 'data-fix="' + t + ':' + (/^(wrong-page|different)$/.test(w.kind) && n[2] || n[1]) + '"' : '');
+        }).join('') +
+        (run.status === 'running' ? '<p class="soft">This run has no result: it is still running, or it was stopped from outside.</p>' : '') +
+        '<details' + (run.status === 'failed' && !r.why.length ? ' open' : '') + '><summary class="soft">Technical details</summary><p class="soft">Folder: reports/history/' + esc(id) + '</p><pre tabindex="0">' + esc(r.output.replace(/\x1b\[[0-9;]*m/g, '') || 'No output was kept.') + '</pre></details>';
+    });
+  }
+  var runWhy = [];
+  function copyReport(why, i) {
+    navigator.clipboard.writeText(why[i].report).then(function () { toast('Bug report copied. Paste it into your bug tracker, then attach the screenshot.'); }, function () { toast('Copy failed. The same text is saved as bug-report-' + (Number(i) + 1) + '.txt in the run folder.'); });
+  }
+  $('openResults').onclick = function () { showResults(); };
+  $('resultsRefresh').onclick = function () { showResults(runShown); };
+  $('runFilter').onchange = drawRuns;
+  $('runList').onclick = function (e) { var b = e.target.closest('[data-run]'); if (b) { runShown = b.dataset.run; drawRuns(); document.querySelector('#runList .on').focus(); } };
+  $('runDetail').onclick = function (e) {
+    var b = e.target.closest('button');
+    if (b && b.dataset.bug) return copyReport(runWhy, b.dataset.bug);
+    if (!b || !b.dataset.fix) return;
+    var at = b.dataset.fix.split(':'), t = project.tests[at[0]], o = S.framework.opened;
+    var here = o && o.module === t.module && o.name === t.name; // already in the recorder: keep what was changed since
+    (here ? Promise.resolve(true) : openTest(t.module, t.name)).then(function (ok) {
+      if (!ok) return;
+      $('resultsDlg').close();
+      var step = S.steps[at[1] - 1];
+      if (step) goToStep(step.id);
+    });
+  };
+  $('helpModes').innerHTML = MODES.map(function (g) { return g.map(function (m) { return '<li><b>' + m[1] + ':</b> ' + esc(m[2]) + '</li>'; }).join(''); }).join('');
+  $('openHelp').onclick = function () { openDialog('helpDlg'); };
+  document.addEventListener('keydown', function (e) {
+    if (e.key === '?' && !document.querySelector('dialog[open]') && !e.target.closest('input:not([type=checkbox]), textarea, select')) openDialog('helpDlg');
+  });
+  $('moreMenu').addEventListener('beforetoggle', function (e) {
+    if (e.newState !== 'open') return;
+    var r = $('openMore').getBoundingClientRect();
+    this.style.top = r.bottom + 6 + 'px';
+    this.style.right = Math.max(12, innerWidth - r.right) + 'px';
+  });
+
   // ---- live state
   function connect() {
     var es = new EventSource('/events');
