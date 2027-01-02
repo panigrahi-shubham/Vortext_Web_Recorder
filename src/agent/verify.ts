@@ -75,6 +75,12 @@ export interface VerifyDeps {
   known(s: Step): boolean;
 }
 
+/** The same test without the checks that nobody confirmed: the ones that the recorder ticked by itself, and the ones that were copied from the website. `at` finds the old number of a step. */
+export function onlyConfirmed(steps: Step[]): { steps: Step[]; at(no: number): number; left_out: number } {
+  const kept = steps.flatMap((s, i) => (s.kind === 'assert' && sourceOf(s) === 'unconfirmed' ? [] : [i])), ticked = steps.flatMap((s) => s.suggestions ?? []).filter((x) => x.accepted).length;
+  return { steps: kept.map((i) => ({ ...steps[i], suggestions: (steps[i].suggestions ?? []).map((x) => ({ ...x, accepted: false })) })), at: (no) => (kept[no - 1] ?? -1) + 1, left_out: steps.length - kept.length + ticked };
+}
+
 /** Step in which a run stopped. Several fields in a row are one line of the test, "2-4. ...": the last one counts. */
 export const stepNo = (w: Why | null) => { const m = /^(\d+)(?:-(\d+))?\./.exec(w?.step ?? ''); return m ? Number(m[2] ?? m[1]) : 0; };
 /** Reasons that have nothing to do with the website or the test. */
@@ -102,6 +108,15 @@ export async function verify(d: VerifyDeps): Promise<VerifyResult> {
     const at = d.steps[stepNo(w) - 1], isCheck = at?.kind === 'assert', fault = ['server-error', 'page-missing', 'page-error'].includes(w?.kind ?? '');
     const bug = { step: w?.step ?? null, expected: w?.expected ?? null, actual: w?.actual ?? null, source: isCheck ? sourceOf(at) : 'story' as Source, evidence: w?.site ?? [], pictures: r.pictures };
     if (fault && !isCheck) return out('POSSIBLE APP BUG', [`${w!.title} at step ${w!.step ?? '?'}, twice in a row.`], { bug });
+    // A value copied from the website must not hide what the story says: look at the confirmed check itself.
+    if (main && main.source !== 'unconfirmed' && at && (isCheck ? sourceOf(at) === 'unconfirmed' : (at.suggestions ?? []).some((x) => x.accepted))) {
+      const sure = onlyConfirmed(d.steps), a = await d.run(sure.steps, 'with the confirmed checks only'), no = sure.at(stepNo(a.why)), check = d.steps[no - 1];
+      if (a.status === 'passed') return out('WEAK CHECK', [`What the ${main.source} ${main.source === 'business rules' ? 'say' : 'says'} is still true, but a check at step ${w!.step} fails that was copied from the website and that nobody confirmed. Take it out, or ask the person what is right.`]);
+      if (a.status === 'failed' && check?.kind === 'assert' && d.known(check)) {
+        const b = await d.run(sure.steps, 'with the confirmed checks only, again');
+        if (b.status === 'failed' && sure.at(stepNo(b.why)) === no) return out('POSSIBLE APP BUG', [`The website does not show what the ${sourceOf(check)} ${sourceOf(check) === 'business rules' ? 'say' : 'says'}, twice in a row, at step ${no}.`], { bug: { step: b.why?.step ?? null, expected: b.why?.expected ?? String(check.assertion?.expected ?? check.assertion?.type), actual: b.why?.actual ?? 'the element did not appear in this state', source: sourceOf(check), evidence: b.why?.site ?? [], pictures: b.pictures } });
+      }
+    }
     if (isCheck) {
       if (sourceOf(at) === 'unconfirmed') return out('WEAK CHECK', ['The website now shows something else than before, but nobody confirmed which one is right.']);
       if (!d.known(at)) return out('COULD NOT RUN', [`The check at step ${w!.step} looks for an element that Vortex has never seen on this website. Check its locator first.`]);

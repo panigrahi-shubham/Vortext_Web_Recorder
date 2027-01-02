@@ -42,6 +42,15 @@ test('the person records, the password stays out, and the test passes and is ver
   assert.deepEqual(fs.readdirSync(root).filter((f) => f.startsWith('.verify')), []);
 });
 
+test('a fault in the website is found, although the recorder had ticked a check of its own before', { timeout: 120_000 }, async () => {
+  shop.setMutation((file, body) => (file === '/app.js' ? body.replace('b.textContent = String(n)', 'b.textContent = String(n && n + 1)') : body));
+  try {
+    const v = await verified('cart/login-and-add-to-cart');
+    assert.equal(v.verdict, 'POSSIBLE APP BUG', JSON.stringify(v));
+    assert.deepEqual([v.possible_bug.expected, v.possible_bug.website_shows, v.possible_bug.expected_from], ['1', '2', 'story']);
+  } finally { shop.setMutation('none'); }
+});
+
 test('the other verdicts: weak check, possible app bug, flaky, could not run', { timeout: 160_000 }, async () => {
   await call('lock_device', { url: site.url, picture: false });
   await call('do_action', { action: 'open_page', url: '/flaky', pictures: 'none' });

@@ -440,22 +440,27 @@
   function describe(s) {
     return describeAction(s) + (s.optional && canBeOptional(s) ? ', if it is shown' : '');
   }
+  var CHECKS = { visible: 'is visible', hidden: 'is not visible', enabled: 'is enabled', disabled: 'is disabled', editable: 'can be edited', checked: 'is checked', unchecked: 'is not checked', focused: 'has the focus', textEquals: 'has the text', textContains: 'contains the text', valueEquals: 'has the value', attributeEquals: 'has the attribute', countEquals: 'appears this many times:', urlMatches: 'has the address', titleMatches: 'has the title', screenshot: 'looks like its picture', a11y: 'has no accessibility problems' };
+  var ACTS = { dblclick: 'Double-click', rightclick: 'Right-click', hover: 'Point at', scrollIntoView: 'Scroll to' };
+  function describeCheck(a) {
+    return (CHECKS[a.type] || a.type) + (a.attrName ? ' ' + a.attrName : '') + (a.expected === undefined ? '' : a.type === 'countEquals' ? ' ' + a.expected : ' "' + a.expected + '"');
+  }
   function describeAction(s) {
     var t = s.target;
     var what = t ? t.describe + (t.anchor ? ' in "' + t.anchor + '"' : '') : '';
     switch (s.kind) {
       case 'goto': return 'Open ' + (s.value || s.page.url);
-      case 'copyText': return 'Copy value/text from ' + what;
-      case 'pasteText': return 'Paste recorder clipboard into ' + what;
+      case 'copyText': return 'Copy the value of ' + what;
+      case 'pasteText': return 'Paste the copied value into ' + what;
       case 'fill': return (s.inputMode === 'append' ? 'Append text to ' : s.inputMode === 'type' ? 'Type into ' : 'Fill ') + what + (s.secret ? ' (secret)' : ' with "' + (s.value || '') + '"');
       case 'select': return 'Select "' + (s.values || []).join(', ') + '" in ' + what;
       case 'press': return 'Press ' + s.value + (t ? ' in ' + what : '');
       case 'upload': return s.dropped ? 'Drop ' + (s.files || []).join(', ') + ' on ' + what : 'Upload ' + (s.files || []).join(', ') + ' to ' + what;
       case 'drag': return 'Drag ' + what + ' to ' + (s.target2 ? s.target2.describe : '');
-      case 'assert': return 'Check ' + (t ? what : 'page') + ': ' + s.assertion.type + (s.assertion.expected !== undefined ? ' "' + s.assertion.expected + '"' : '');
+      case 'assert': return 'Check ' + (t ? what : 'the page') + ' ' + describeCheck(s.assertion);
       case 'waitVisible': return 'Wait until ' + what + ' is visible';
       case 'waitHidden': return 'Wait until ' + what + ' is hidden';
-      default: return (s.modifiers || []).map(function (m) { return (m === 'ControlOrMeta' || m === 'Control' ? 'Ctrl' : m) + '+'; }).join('') + s.kind.charAt(0).toUpperCase() + s.kind.slice(1) + ' ' + what;
+      default: return (s.modifiers || []).map(function (m) { return (m === 'ControlOrMeta' || m === 'Control' ? 'Ctrl' : m) + '+'; }).join('') + (ACTS[s.kind] || s.kind.charAt(0).toUpperCase() + s.kind.slice(1)) + ' ' + what;
     }
   }
 

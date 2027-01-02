@@ -525,7 +525,7 @@ export function createAgent(o: AgentOptions) {
         const map = new Set((() => { try { return memory.screens(site); } catch { return []; } })().flatMap((x) => x.items.filter((i) => i.by === 'id').map((i) => i.value)));
         const r = await verify({
           steps, run: (copy, what) => { if (closing) throw new AgentError('STOPPED', 'Vortex was ended.'); j.phase = what; return v.run(copy); },
-          known: (x) => (x.assertion?.target?.chain.parts ?? []).every((p) => p.kind !== 'testId' || !!lock?.seen.has(p.value) || map.has(plainId(p.value)) || steps.some((y) => y !== x && y.target?.chain.parts.some((q) => q.kind === 'testId' && q.value === p.value))),
+          known: (x) => (x.assertion?.target?.chain.parts ?? []).every((p) => p.kind !== 'testId' || !!lock?.seen.has(p.value) || map.has(plainId(p.value)) || steps.some((y) => y !== x && [y.target, ...y.suggestions.map((g) => g.assertion.target)].some((t) => t?.chain.parts.some((q) => q.kind === 'testId' && q.value === p.value)))),
         });
         if (r.verdict === 'FLAKY' || r.verdict === 'VERIFIED') try { memory.sawTest(site, test, r.verdict === 'FLAKY' ? r.reasons.join(' ') : null); } catch (e) { log(`known_flaky was not written: ${(e as Error).message}`); }
         const out = verdictOf(r, !!options.storageState);

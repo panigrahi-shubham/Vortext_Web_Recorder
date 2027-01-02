@@ -129,6 +129,7 @@ Vortex opens up to three windows:
 | **COULD NOT RUN** | The test stopped before its checks, or the website was not there |
 
 - **Clean start** means a new browser window without cookies and saved data. Vortex cannot undo what a run left **on the server**, such as an order. Use test data that may be created several times.
+- A check that the recorder ticked by itself was copied from the website. If it fails, Vortex runs the test again with the confirmed checks only, so that it does not hide what your story says.
 - The wrong expected value is written into a copy. Your test is not changed, and the copy is deleted afterwards.
 - A test that a person edited by hand is not verified, because Vortex does not know its expected value any more.
 - It takes 4 to 5 runs. Reports stay in `reports/verify`.

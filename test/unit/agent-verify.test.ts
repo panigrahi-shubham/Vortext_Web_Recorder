@@ -54,7 +54,25 @@ test('possible app bug: a confirmed result is missing twice, or the website brea
   assert.deepEqual([bug.bug!.expected, bug.bug!.actual, bug.bug!.source, bug.asked.length], ['$25', '$99', 'story', 2]);
   assert.equal((await of(good, [{ status: 'failed', step: '2. click', kind: 'server-error' }])).verdict, 'POSSIBLE APP BUG');
   assert.equal((await of(good, [no], undefined, false)).verdict, 'COULD NOT RUN', 'nobody has ever seen this element');
-  assert.equal((await of([open, click, check('textEquals', 'x', undefined, 'unconfirmed'), check('textEquals', '$25')], [no])).verdict, 'WEAK CHECK');
+});
+
+test('a value copied from the website does not hide what the story says', async () => {
+  const no: Say = { status: 'failed', step: '2. click', expected: '1', actual: '2' }, ticked = { ...click, suggestions: [{ id: 'a', accepted: true }] } as unknown as Step;
+  const recorded = [open, ticked, check('textEquals', '1')], copies: Step[][] = [];
+  const bug = await of(recorded, [no], (_w, steps) => { copies.push(steps); return { status: 'failed', step: AT, expected: '1', actual: '2' }; });
+  assert.deepEqual([bug.verdict, bug.bug!.expected, bug.bug!.actual, bug.bug!.source, bug.asked.length], ['POSSIBLE APP BUG', '1', '2', 'story', 4]);
+  assert.match(bug.reasons[0], /the story says, twice in a row, at step 3/);
+  assert.ok(copies.every((c) => c.length === 3 && c.every((s) => s.suggestions.every((x) => !x.accepted))));
+  assert.equal(ticked.suggestions[0].accepted, true, 'the saved steps are not touched');
+  assert.equal((await of(recorded, [no], () => ({}))).verdict, 'WEAK CHECK', 'the story is still true: only the copied value changed');
+  assert.equal((await of(recorded, [no], () => ({ status: 'failed', step: '2. click' }))).verdict, 'COULD NOT RUN');
+  assert.equal((await of(recorded, [no], undefined, false)).verdict, 'COULD NOT RUN', 'nobody has ever seen this element');
+
+  const two = [open, click, check('textEquals', 'x', undefined, 'unconfirmed'), check('textEquals', '$25')], at3: Say = { status: 'failed', step: AT, expected: 'x', actual: 'y' };
+  assert.equal((await of(two, [at3], () => ({}))).verdict, 'WEAK CHECK');
+  const second = await of(two, [at3], (_w, steps) => { assert.equal(steps.length, 3); return { status: 'failed', step: AT, expected: '$25', actual: '$99' }; });
+  assert.equal(second.verdict, 'POSSIBLE APP BUG');
+  assert.match(second.reasons[0], /at step 4/, 'the number of the step in the saved test');
 });
 
 test('could not run: the way to the check is broken, or the website is not there', async () => {

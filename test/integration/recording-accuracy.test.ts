@@ -196,7 +196,8 @@ describe('recording accuracy', () => {
       await s.flushPending();
       const fills = s.steps.filter((x) => x.kind === 'fill');
       assert.deepEqual(fills.map((x) => [x.value, !!x.secret]), [['hunter', true], ['hunter22', true], ['sesame77', true], ['987', true], ['4000123412341234', true], ['560001', false]]);
-      const state = await (await fetch(panel.url + 'api/state')).text();
+      // times and the port of the local website are numbers that can hold "987" by chance
+      const state = (await (await fetch(panel.url + 'api/state')).text()).replace(/"createdAt":\d+/g, '').replaceAll(url, '');
       for (const secret of secrets) assert.ok(!state.includes(secret), `panel state contains ${secret}`);
       assert.ok(state.includes('560001'));
     } finally {
