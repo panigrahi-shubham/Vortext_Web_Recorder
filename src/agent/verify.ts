@@ -105,7 +105,7 @@ export async function verify(d: VerifyDeps): Promise<VerifyResult> {
     if (isCheck) {
       if (sourceOf(at) === 'unconfirmed') return out('WEAK CHECK', ['The website now shows something else than before, but nobody confirmed which one is right.']);
       if (!d.known(at)) return out('COULD NOT RUN', [`The check at step ${w!.step} looks for an element that Vortex has never seen on this website. Check its locator first.`]);
-      return out('POSSIBLE APP BUG', [`The website does not show what the ${sourceOf(at)} says, twice in a row, at step ${w!.step}.`], { bug: { ...bug, expected: bug.expected ?? String(at.assertion?.expected ?? at.assertion?.type), actual: bug.actual ?? 'the element did not appear in this state' } });
+      return out('POSSIBLE APP BUG', [`The website does not show what the ${sourceOf(at)} ${sourceOf(at) === 'business rules' ? 'say' : 'says'}, twice in a row, at step ${w!.step}.`], { bug: { ...bug, expected: bug.expected ?? String(at.assertion?.expected ?? at.assertion?.type), actual: bug.actual ?? 'the element did not appear in this state' } });
     }
     return out('COULD NOT RUN', [`${w?.step ? `It stops at step ${w.step}, before its checks: ${w.title}` : `It stops before its checks: ${w?.title ?? r.summary}`}. Look at the page there: the locator is wrong, a step is missing, or the website is broken.`]);
   }

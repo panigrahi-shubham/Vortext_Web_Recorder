@@ -1,5 +1,10 @@
 # Unreleased
 
+- **Connect Claude Code, Codex or Gemini CLI.** A new MCP server lets your AI program look at a website, act, compare pages, test offline or dark mode, ask you to record, write and run tests, and prove that a test is worth something. Vortex itself calls no AI through it. Risky actions wait for you, and private data is hidden. See [MCP](docs/MCP.md).
+- **A calmer recorder.** Each step is one line, with its details a click away. One button is marked as the next thing to do, and the window says when steps are not saved yet.
+- **New windows: Tests, Results and Help.** Find, open and run saved tests. See earlier runs with the reason for a failure. Read how things work without leaving the recorder.
+- **Practice mode.** `npm run practice` records on a small shop that comes with Vortex. No website and no account are needed.
+- **New guide.** The README is short, and [docs/GUIDE.md](docs/GUIDE.md) explains every feature.
 - **Code and "Things to check" from the first step.** Before, the panel showed "Code generation failed" and an empty list until the test had a name. Saving without a name now takes you to the name field.
 - The step list keeps the title of the newest step in view. Before, a step with many details scrolled its own title away.
 - After a run that passed, the log stays closed and the title shows the time.
@@ -14,8 +19,8 @@
 - **Run saved test** works for tests with a login: it uses the passwords typed in this session. Before, it typed the text `<password>`. Passwords are still never saved.
 - **Skip if not shown.** Tick it on a click that closes a popup: the test waits up to 3 seconds for the element, then goes on without the step.
 - **Suggest better locator.** Up to three locators for one step, each tested on the live page. The rules come first; AI help (Groq, Claude Code or Codex) is off by default and set in `.env`. `vortex-qa init` now adds `.env` to the project's `.gitignore`.
-- **Why it failed.** After a failed run the panel and `vortex-qa run` say in plain words what went wrong, at which step, with the screenshot and the website's own errors. **Copy bug report** copies a ready report. Works for tests saved earlier. See "Why it failed" in the README.
-- **Suggested next steps.** While recording, the panel shows up to three likely next steps, learned from saved tests of the same site or module and read from the page. Choosing one performs and records it. It runs locally, never offers secrets, and marks steps that may delete, buy or sign out. See "Suggested next steps" in README.md.
+- **Why it failed.** After a failed run the panel and `vortex-qa run` say in plain words what went wrong, at which step, with the screenshot and the website's own errors. **Copy bug report** copies a ready report. Works for tests saved earlier. See [the guide](docs/GUIDE.md).
+- **Suggested next steps.** While recording, the panel shows up to three likely next steps, learned from saved tests of the same site or module and read from the page. Choosing one performs and records it. It runs locally, never offers secrets, and marks steps that may delete, buy or sign out. See [the guide](docs/GUIDE.md).
 
 # Vortex QA 3.0.0
 

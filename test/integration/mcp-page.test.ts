@@ -65,6 +65,7 @@ test('a second locator is used only when the first fails, and is reported; priva
   const r = await call('do_action', { action: 'click', locator: { by: 'test_id', value: 'plus' }, fallbacks: [{ by: 'test_id', value: 'add' }], ...quiet });
   assert.equal(r.fallback_used.length, 1);
   assert.match(r.fallback_used[0].why, /nothing|no element|not/i);
+  await assert.rejects(call('do_action', { action: 'select', locator: { by: 'label', value: 'City' }, option: 'Pune' }), /"role": "combobox", "name": "City"/);
   const l = await call('get_locators', { locator: { by: 'test_id', value: 'add' } });
   assert.deepEqual(l.best.locator, { by: 'test_id', value: 'add' });
   assert.notEqual(l.fallback.locator.by, 'test_id');

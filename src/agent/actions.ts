@@ -2,6 +2,7 @@
 import type { ElementHandle, Page } from 'playwright';
 import { getHandle } from '../locators/verify';
 import { nameOf, type PageNode, type PageRead } from './collect';
+import type { LocatorChain } from '../types';
 import { AgentError, bad } from './errors';
 import { chainFrom, findOne, type Found } from './locators';
 import { changedAround, findAgain, type Look } from './look';
@@ -21,11 +22,17 @@ export function chainsFrom(body: Body) {
   if (body.fallbacks !== undefined && (!Array.isArray(body.fallbacks) || body.fallbacks.length > 5)) throw bad('fallbacks must be a list of at most 5 locators.');
   return [chainFrom(body.locator, 'locator'), ...((body.fallbacks as unknown[] | undefined) ?? []).map((f, i) => chainFrom(f, `fallbacks[${i}]`))];
 }
+/** "Nothing found" helps more when it says how the element with these words is found. */
+function withHint(e: unknown, chain: LocatorChain, nodes: PageNode[]): unknown {
+  const words = chain.parts.flatMap((p) => ('value' in p && typeof p.value === 'string' ? [p.value] : 'name' in p && typeof p.name === 'string' ? [p.name] : []));
+  const same = nodes.filter((n) => n.role && n.name && words.includes(n.name) && mask(n.name) === n.name);
+  return e instanceof AgentError && e.code === 'NOT_FOUND' && same.length === 1 ? new AgentError(e.code, `${e.message} On this page, { "by": "role", "role": "${same[0].role}", "name": "${same[0].name}" } finds an element with this name.`) : e;
+}
 /** The element that the AI means, on the page as it is now. */
 export async function chosen(body: Body, d: Pick<PlanDeps, 'page' | 'last' | 'now'>): Promise<{ node: PageNode; found?: Found } | null> {
   const nodes = d.now.read.nodes;
   if (body.locator !== undefined) {
-    const found = await findOne(d.page, chainsFrom(body)), node = nodes.find((n) => n.tid === found.tid && d.now.read.frames[n.frame] === found.frame);
+    const chains = chainsFrom(body), found = await findOne(d.page, chains).catch((e) => { throw withHint(e, chains[0], nodes); }), node = nodes.find((n) => n.tid === found.tid && d.now.read.frames[n.frame] === found.frame);
     if (!node) throw new AgentError('PAGE_CHANGED', 'The page changed while Vortex looked for the element. Nothing was done. Call get_screen.');
     return { node, found };
   }

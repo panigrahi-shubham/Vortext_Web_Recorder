@@ -63,10 +63,13 @@ export function checkPage(page: PageRead, name: (n: PageNode) => string, expecte
     if (n.kind === 'button' && n.name) put(`like ${n.frame} ${n.tag} ${n.name}`, n); // "Add to cart" in every card
   }
   const crooked = new Set<number>();
-  for (const row of groups.values()) {
-    if (row.length < 3) continue;
+  /** Cards in a grid stand in several lines. Elements whose edges are close belong to one line. */
+  const linesOf = (list: PageNode[], at: (b: Box) => number) => list.slice().sort((a, b) => at(a.rect) - at(b.rect)).reduce<PageNode[][]>((out, n) => { const l = out.at(-1), p = l?.at(-1); if (p && at(n.rect) - at(p.rect) <= 24) l!.push(n); else out.push([n]); return out; }, []);
+  for (const group of groups.values()) {
+    if (group.length < 3) continue;
     for (const { edge, at, along, len } of [
-      { edge: 'left', at: (b: Box) => b.x, along: (b: Box) => b.y, len: (b: Box) => b.w }, { edge: 'top', at: (b: Box) => b.y, along: (b: Box) => b.x, len: (b: Box) => b.h }]) {
+      { edge: 'left', at: (b: Box) => b.x, along: (b: Box) => b.y, len: (b: Box) => b.w }, { edge: 'top', at: (b: Box) => b.y, along: (b: Box) => b.x, len: (b: Box) => b.h }]) for (const row of linesOf(group, at)) {
+      if (row.length < 3) continue;
       if (new Set(row.map((n) => Math.round(along(n.rect)))).size !== row.length) continue; // not one line of elements
       const values = row.map((n) => at(n.rect)).sort((x, y) => x - y), mid = values[Math.floor(values.length / 2)], off = row.filter((n) => Math.abs(at(n.rect) - mid) > 1.5);
       if (off.length !== 1) continue;

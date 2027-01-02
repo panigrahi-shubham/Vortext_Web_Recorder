@@ -1,5 +1,6 @@
 // Talks to the Vortex MCP server the way Claude Code, Codex and Gemini CLI do: one JSON message per line.
 import { spawn } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
@@ -15,7 +16,7 @@ export function readAnswer(r: { isError?: boolean; content: Content[] }): ToolAn
   return { isError: !!r.isError, content: r.content, text, own, data: block ? JSON.parse(block[2]) : {}, pictures: r.content.filter((c) => c.type === 'image').map((c) => Buffer.from(c.data!, 'base64')) };
 }
 export async function startMcp(args: string[], env: Record<string, string> = {}, client = 'Test client') {
-  const child = spawn(process.execPath, ['--import', 'tsx', path.join(ROOT, 'src', 'framework', 'cli.ts'), 'mcp', ...args], { cwd: ROOT, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(ROOT, 'src', 'mcp', 'start.js'), ...args], { cwd: os.tmpdir(), env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '', next = 0;
   child.stderr.on('data', (d) => (stderr += d));
   const waiting = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>(), strange: string[] = [];

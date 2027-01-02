@@ -30,6 +30,7 @@
     "typecheck:extension": "npm --prefix extension run typecheck",
     "prepack": "npm run build",
     "release": "npm run build && node scripts/release.mjs",
+    "bench": "node --import tsx bench/shop/run.ts",
     "test:package": "node scripts/smoke-package.mjs",
     "qa:history": "tsx src/framework/cli.ts history"
   },

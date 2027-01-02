@@ -44,3 +44,21 @@ describe('why it failed', () => {
     assert.equal(plainUrl('https://me:pw@shop.test/pay?token=abc#x'), 'https://shop.test/pay');
   });
 });
+
+it('the code around the failure does not change the cause', () => {
+  const raw = `Error: expect(locator).toHaveText(expected) failed
+
+Locator:  getByTestId('cart-badge')
+Expected: "2"
+Received: "1"
+Timeout:  10000ms
+
+  26 |   await expect(inventory.addToCart).toBeVisible(); // pre-assertion
+  27 |   await inventory.addToCart.click();
+> 28 |   await expect(page.getByTestId('cart-badge')).toHaveText('2');
+     |                                                ^
+  29 |   await expect(page.getByText('a')).not.toBeVisible();
+    at /x/a.spec.ts:28:48`;
+  const c = readError(raw);
+  assert.deepEqual([c.kind, c.expected, c.actual], ['different', '"2"', '"1"']);
+});

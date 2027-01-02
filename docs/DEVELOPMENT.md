@@ -40,6 +40,7 @@ Set `TPHUB_HEADLESS=1` when no browser window can open. Set `VORTEX_EXTENSION_TE
 | `src/server` | the recorder window |
 | `src/framework` | modules, saving, running, results, reasons for a failure |
 | `src/agent`, `src/mcp` | the connection for AI programs, see [MCP](MCP.md) |
+| `bench/shop` | the benchmark: 20 planted bugs in the practice shop, `npm run bench` |
 | `fixtures/site` | the practice shop |
 | `extension` | Locator Scout |
 
